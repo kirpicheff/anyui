@@ -688,6 +688,32 @@ func parseXKBKeymap(text string) *wlKeymap {
 		keyBuf.Reset()
 	}
 
+	parseKeycodeStmt := func(stmt string) {
+		stmt = strings.TrimSpace(stmt)
+		if strings.HasPrefix(stmt, "<") {
+			// Формат: <AD01> = 24;
+			eq := strings.IndexByte(stmt, '=')
+			if eq > 0 {
+				name := strings.TrimSpace(stmt[:eq])
+				valStr := strings.TrimSpace(strings.TrimSuffix(stmt[eq+1:], ";"))
+				if kc, err := strconv.ParseUint(valStr, 10, 32); err == nil && kc >= 8 {
+					km.keycodes[name] = uint32(kc - 8)
+				}
+			}
+		} else if strings.HasPrefix(stmt, "alias ") || strings.HasPrefix(stmt, "alias\t") {
+			// Формат: alias <LatQ> = <AD01>;
+			rest := strings.TrimSpace(stmt[len("alias"):])
+			eq := strings.IndexByte(rest, '=')
+			if eq > 0 {
+				aliasName := strings.TrimSpace(rest[:eq])
+				targetName := strings.TrimSpace(strings.TrimSuffix(rest[eq+1:], ";"))
+				if strings.HasPrefix(aliasName, "<") && strings.HasPrefix(targetName, "<") {
+					aliases[aliasName] = targetName
+				}
+			}
+		}
+	}
+
 	for _, rawLine := range strings.Split(text, "\n") {
 		line := strings.TrimSpace(rawLine)
 		if !inKeycodes && !inSymbols {
@@ -697,7 +723,18 @@ func parseXKBKeymap(text string) *wlKeymap {
 				closeCnt := strings.Count(line, "}")
 				seenBrace = open > 0
 				braceDepth = open - closeCnt
+				if open > 0 {
+					lb := strings.IndexByte(line, '{')
+					body := line[lb+1:]
+					if rb := strings.LastIndexByte(body, '}'); rb >= 0 {
+						body = body[:rb]
+					}
+					for _, stmt := range strings.Split(body, ";") {
+						parseKeycodeStmt(stmt)
+					}
+				}
 				if seenBrace && braceDepth <= 0 {
+					resolveAliases()
 					inKeycodes = false
 					seenBrace = false
 					braceDepth = 0
@@ -729,28 +766,7 @@ func parseXKBKeymap(text string) *wlKeymap {
 
 		if inKeycodes {
 			if braceDepth == 1 {
-				if strings.HasPrefix(line, "<") {
-					// Формат: <AD01> = 24;
-					eq := strings.IndexByte(line, '=')
-					if eq > 0 {
-						name := strings.TrimSpace(line[:eq])
-						valStr := strings.TrimSpace(strings.TrimSuffix(line[eq+1:], ";"))
-						if kc, err := strconv.ParseUint(valStr, 10, 32); err == nil && kc >= 8 {
-							km.keycodes[name] = uint32(kc - 8)
-						}
-					}
-				} else if strings.HasPrefix(line, "alias ") || strings.HasPrefix(line, "alias\t") {
-					// Формат: alias <LatQ> = <AD01>;
-					rest := strings.TrimSpace(line[len("alias"):])
-					eq := strings.IndexByte(rest, '=')
-					if eq > 0 {
-						aliasName := strings.TrimSpace(rest[:eq])
-						targetName := strings.TrimSpace(strings.TrimSuffix(rest[eq+1:], ";"))
-						if strings.HasPrefix(aliasName, "<") && strings.HasPrefix(targetName, "<") {
-							aliases[aliasName] = targetName
-						}
-					}
-				}
+				parseKeycodeStmt(line)
 			}
 			if seenBrace && braceDepth <= 0 {
 				resolveAliases()
