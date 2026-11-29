@@ -577,11 +577,8 @@ xkb_symbols "pc+us+ru:2" {
 	down.uint32(1)
 	seat.handleKeyboardEvent(wlEvent{Opcode: wlKeyboardEventKey, Payload: down.bytes()})
 
-	if len(got) < 2 || got[0].Type != EventKeyDown || got[0].KeyCode != 0xDB || got[0].Char != 'х' || got[0].ScanCode != 34 {
-		t.Fatalf("ожидался EventKeyDown с VK=0xDB, Char='х', ScanCode=34; получено: %+v", got)
-	}
-	if got[1].Type != EventChar || got[1].Char != 'х' {
-		t.Fatalf("ожидался EventChar с Char='х'; получено: %+v", got[1])
+	if len(got) != 1 || got[0].Type != EventKeyDown || got[0].KeyCode != 0xDB || got[0].Char != 'х' || got[0].ScanCode != 34 {
+		t.Fatalf("ожидалось одно событие EventKeyDown с VK=0xDB, Char='х', ScanCode=34; получено: %+v", got)
 	}
 
 	// При зажатом Ctrl Char должен быть 0
