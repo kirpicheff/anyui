@@ -108,6 +108,13 @@ func getX11Display() (*x11Display, error) {
 		d.initCursors()
 		d.keyMap = newX11KeyMap(conn, setup)
 		d.clip = newX11Clipboard(d)
+		// Подписываемся на PropertyNotify root-окна для отслеживания изменений Xft.dpi (RESOURCE_MANAGER) на лету.
+		_ = xproto.ChangeWindowAttributesChecked(
+			d.conn,
+			d.screen.Root,
+			xproto.CwEventMask,
+			[]uint32{xproto.EventMaskPropertyChange},
+		).Check()
 
 		x11Disp = d
 	})
@@ -289,6 +296,12 @@ func (d *x11Display) dispatchEvent(ev xgb.Event) {
 		d.keyMap.refresh(d.conn, xproto.Setup(d.conn))
 		return
 
+	case xproto.PropertyNotifyEvent:
+		if e.Window == d.screen.Root && e.Atom == xproto.AtomResourceManager {
+			d.handleDPIChange()
+		}
+		return
+
 	case xproto.ExposeEvent:
 		if w := d.windowByID(e.Window); w != nil && e.Count == 0 {
 			w.needsPaint.Store(true)
@@ -359,6 +372,36 @@ func (d *x11Display) windowByID(id xproto.Window) *x11Window {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.windows[id]
+}
+
+// handleDPIChange перечитывает Xft.dpi из RESOURCE_MANAGER и рассылает EventDPIChange всем окнам при изменении масштаба.
+func (d *x11Display) handleDPIChange() {
+	newScale := detectX11Scale(d)
+	if newScale <= 0 {
+		return
+	}
+	d.mu.Lock()
+	wins := make([]*x11Window, 0, len(d.windows))
+	for _, w := range d.windows {
+		wins = append(wins, w)
+	}
+	d.mu.Unlock()
+
+	for _, w := range wins {
+		if w.closed.Load() {
+			continue
+		}
+		w.mu.Lock()
+		changed := math.Abs(float64(w.scale-newScale)) > 0.001
+		if changed {
+			w.scale = newScale
+		}
+		w.mu.Unlock()
+		if changed && w.handler != nil {
+			w.handler(Event{Type: EventDPIChange, Scale: newScale})
+			w.needsPaint.Store(true)
+		}
+	}
 }
 
 // queueMouseMove сохраняет последнее движение курсора X11 для склейки в пределах пачки PollForEvent.

@@ -7,6 +7,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/jezek/xgb/xproto"
 	"golang.org/x/sys/unix"
 )
 
@@ -759,6 +760,64 @@ xkb_symbols "(unnamed)" {
 	}
 	if _, ch := translateEvdevKey(4, Modifiers{Shift: true}, false, 1, km); ch != '№' {
 		t.Fatalf("evdev 4 group 1 shift: ch=%q, want '№'", ch)
+	}
+}
+
+func TestLinuxKeypadNumLockX11AndWayland(t *testing.T) {
+	// 1. X11: lookup с ModMask2 (NumLock) и маппинг KP_* -> VK / Rune
+	kmX11 := &x11KeyMap{
+		minKeycode:  79,
+		maxKeycode:  91,
+		symsPerCode: 2,
+		groupStride: 2,
+		keysyms: []xproto.Keysym{
+			0xFF95, 0xFFB7, // 79: KP_Home / KP_7
+			0xFF97, 0xFFB8, // 80: KP_Up / KP_8
+			0xFF9A, 0xFFB9, // 81: KP_Page_Up / KP_9
+			0xFFAD, 0xFFAD, // 82: KP_Subtract
+			0xFF96, 0xFFB4, // 83: KP_Left / KP_4
+			0xFF9D, 0xFFB5, // 84: KP_Begin / KP_5
+			0xFF98, 0xFFB6, // 85: KP_Right / KP_6
+			0xFFAB, 0xFFAB, // 86: KP_Add
+			0xFF9C, 0xFFB1, // 87: KP_End / KP_1
+			0xFF99, 0xFFB2, // 88: KP_Down / KP_2
+			0xFF9B, 0xFFB3, // 89: KP_Page_Down / KP_3
+			0xFF9E, 0xFFB0, // 90: KP_Insert / KP_0
+			0xFF9F, 0xFFAE, // 91: KP_Delete / KP_Decimal
+		},
+	}
+
+	// NumLock включён (ModMask2): KP_7 -> VK_NUMPAD7, '7'
+	sym, _ := kmX11.lookup(79, xproto.ModMask2)
+	if sym != 0xFFB7 || x11KeysymToVK(sym) != 0x67 || x11KeysymToRune(sym) != '7' {
+		t.Fatalf("X11 NumLock ON KP_7: sym=0x%X vk=0x%X rune=%q", sym, x11KeysymToVK(sym), x11KeysymToRune(sym))
+	}
+	// NumLock выключен: KP_7 -> KP_Home (0x24), rune=0
+	sym, _ = kmX11.lookup(79, 0)
+	if sym != 0xFF95 || x11KeysymToVK(sym) != 0x24 || x11KeysymToRune(sym) != 0 {
+		t.Fatalf("X11 NumLock OFF KP_7: sym=0x%X vk=0x%X rune=%q", sym, x11KeysymToVK(sym), x11KeysymToRune(sym))
+	}
+	// Знаки KP_Multiply..KP_Divide
+	if x11KeysymToVK(0xFFAA) != 0x6A || x11KeysymToRune(0xFFAA) != '*' ||
+		x11KeysymToVK(0xFFAB) != 0x6B || x11KeysymToRune(0xFFAB) != '+' ||
+		x11KeysymToVK(0xFFAD) != 0x6D || x11KeysymToRune(0xFFAD) != '-' ||
+		x11KeysymToVK(0xFFAE) != 0x6E || x11KeysymToRune(0xFFAE) != '.' ||
+		x11KeysymToVK(0xFFAF) != 0x6F || x11KeysymToRune(0xFFAF) != '/' {
+		t.Fatal("некорректный маппинг арифметических KP_* в X11")
+	}
+
+	// 2. Wayland: translateEvdevKeyWithNumLock
+	if vk, ch := translateEvdevKeyWithNumLock(71, Modifiers{}, false, true, 0, nil); vk != 0x67 || ch != '7' {
+		t.Fatalf("Wayland NumLock ON KP_7: vk=0x%X ch=%q", vk, ch)
+	}
+	if vk, ch := translateEvdevKeyWithNumLock(71, Modifiers{}, false, false, 0, nil); vk != 0x24 || ch != 0 {
+		t.Fatalf("Wayland NumLock OFF KP_7: vk=0x%X ch=%q", vk, ch)
+	}
+	if vk, ch := translateEvdevKeyWithNumLock(55, Modifiers{}, false, false, 0, nil); vk != 0x6A || ch != '*' {
+		t.Fatalf("Wayland KP_Multiply: vk=0x%X ch=%q", vk, ch)
+	}
+	if vk, ch := translateEvdevKeyWithNumLock(98, Modifiers{}, false, false, 0, nil); vk != 0x6F || ch != '/' {
+		t.Fatalf("Wayland KP_Divide: vk=0x%X ch=%q", vk, ch)
 	}
 }
 

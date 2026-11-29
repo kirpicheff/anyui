@@ -113,6 +113,15 @@ func (km *x11KeyMap) lookup(code xproto.Keycode, state uint16) (xproto.Keysym, x
 
 	shift := (state & xproto.ModMaskShift) != 0
 	caps := (state & xproto.ModMaskLock) != 0
+	numLock := (state & xproto.ModMask2) != 0
+
+	// Для клавиш цифрового блока (NumPad) уровень 1 выбирается при активном NumLock (и инвертируется Shift).
+	if isKeypadKeysym(shiftSym) {
+		if numLock != shift {
+			return shiftSym, latinBase
+		}
+		return baseSym, latinBase
+	}
 
 	if shift {
 		return shiftSym, latinBase
@@ -121,6 +130,10 @@ func (km *x11KeyMap) lookup(code xproto.Keycode, state uint16) (xproto.Keysym, x
 		return shiftSym, latinBase
 	}
 	return baseSym, latinBase
+}
+
+func isKeypadKeysym(sym xproto.Keysym) bool {
+	return sym >= 0xFF80 && sym <= 0xFFBD
 }
 
 func isLowerLetterKeysym(sym xproto.Keysym) bool {
@@ -270,7 +283,13 @@ func (w *x11Window) handleKeyPress(e xproto.KeyPressEvent) {
 	}
 	mods := modifiersFromX11State(e.State)
 	sym, baseSym := w.disp.keyMap.lookup(e.Detail, e.State)
-	vk := x11KeysymToVK(baseSym)
+	var vk uint32
+	if isKeypadKeysym(sym) {
+		vk = x11KeysymToVK(sym)
+	}
+	if vk == 0 {
+		vk = x11KeysymToVK(baseSym)
+	}
 	if vk == 0 {
 		vk = x11KeysymToVK(sym)
 	}
@@ -303,7 +322,13 @@ func (w *x11Window) handleKeyRelease(e xproto.KeyReleaseEvent) {
 	}
 	mods := modifiersFromX11State(e.State)
 	sym, baseSym := w.disp.keyMap.lookup(e.Detail, e.State)
-	vk := x11KeysymToVK(baseSym)
+	var vk uint32
+	if isKeypadKeysym(sym) {
+		vk = x11KeysymToVK(sym)
+	}
+	if vk == 0 {
+		vk = x11KeysymToVK(baseSym)
+	}
 	if vk == 0 {
 		vk = x11KeysymToVK(sym)
 	}
@@ -339,26 +364,42 @@ func x11KeysymToVK(sym xproto.Keysym) uint32 {
 		return 0x1B
 	case 0x0020: // space
 		return 0x20
-	case 0xFF55: // Page_Up
+	case 0xFF55, 0xFF9A: // Page_Up, KP_Page_Up
 		return 0x21
-	case 0xFF56: // Page_Down
+	case 0xFF56, 0xFF9B: // Page_Down, KP_Page_Down
 		return 0x22
-	case 0xFF57: // End
+	case 0xFF57, 0xFF9C: // End, KP_End
 		return 0x23
-	case 0xFF50: // Home
+	case 0xFF50, 0xFF95: // Home, KP_Home
 		return 0x24
-	case 0xFF51: // Left
+	case 0xFF51, 0xFF96: // Left, KP_Left
 		return 0x25
-	case 0xFF52: // Up
+	case 0xFF52, 0xFF97: // Up, KP_Up
 		return 0x26
-	case 0xFF53: // Right
+	case 0xFF53, 0xFF98: // Right, KP_Right
 		return 0x27
-	case 0xFF54: // Down
+	case 0xFF54, 0xFF99: // Down, KP_Down
 		return 0x28
-	case 0xFF63: // Insert
+	case 0xFF63, 0xFF9E: // Insert, KP_Insert
 		return 0x2D
-	case 0xFFFF: // Delete
+	case 0xFFFF, 0xFF9F: // Delete, KP_Delete
 		return 0x2E
+	case 0xFFAA: // KP_Multiply
+		return 0x6A
+	case 0xFFAB: // KP_Add
+		return 0x6B
+	case 0xFFAC: // KP_Separator
+		return 0x6C
+	case 0xFFAD: // KP_Subtract
+		return 0x6D
+	case 0xFFAE: // KP_Decimal
+		return 0x6E
+	case 0xFFAF: // KP_Divide
+		return 0x6F
+	}
+	// KP_0..KP_9 -> VK_NUMPAD0..VK_NUMPAD9
+	if sym >= 0xFFB0 && sym <= 0xFFB9 {
+		return 0x60 + uint32(sym-0xFFB0)
 	}
 	// F1..F12
 	if sym >= 0xFFBE && sym <= 0xFFC9 {
@@ -374,6 +415,25 @@ func x11KeysymToRune(sym xproto.Keysym) rune {
 	}
 	if sym >= 0x00A0 && sym <= 0x00FF {
 		return rune(sym)
+	}
+	if sym >= 0xFFB0 && sym <= 0xFFB9 {
+		return '0' + rune(sym-0xFFB0)
+	}
+	switch sym {
+	case 0xFFAA: // KP_Multiply
+		return '*'
+	case 0xFFAB: // KP_Add
+		return '+'
+	case 0xFFAC: // KP_Separator
+		return ','
+	case 0xFFAD: // KP_Subtract
+		return '-'
+	case 0xFFAE: // KP_Decimal
+		return '.'
+	case 0xFFAF: // KP_Divide
+		return '/'
+	case 0xFFBD: // KP_Equal
+		return '='
 	}
 	if sym >= 0x01000000 && sym <= 0x0110FFFF {
 		return rune(sym - 0x01000000)

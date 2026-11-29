@@ -80,6 +80,7 @@ type wlSeatState struct {
 	keyboardSurfaceID uint32
 	mods              Modifiers
 	capsLock          bool
+	numLock           bool
 	xkbGroup          uint32
 	keymap            *wlKeymap
 
@@ -474,6 +475,7 @@ func (s *wlSeatState) handleKeyboardEvent(ev wlEvent) {
 		surfID := s.keyboardSurfaceID
 		mods := s.mods
 		caps := s.capsLock
+		numLock := s.numLock
 		group := s.xkbGroup
 		km := s.keymap
 		s.mu.Unlock()
@@ -483,7 +485,7 @@ func (s *wlSeatState) handleKeyboardEvent(ev wlEvent) {
 			return
 		}
 
-		vk, ch := translateEvdevKey(key, mods, caps, group, km)
+		vk, ch := translateEvdevKeyWithNumLock(key, mods, caps, numLock, group, km)
 		// Приводим evdev keycode к X11/XKB keycode (+8), чтобы ScanCode на Linux
 		// совпадал между бэкендами Wayland и X11.
 		scanCode := uint16(key + 8)
@@ -534,7 +536,7 @@ func (s *wlSeatState) handleKeyboardEvent(ev wlEvent) {
 		if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 {
 			return
 		}
-		// Стандартные биты XKB модификаторов: Shift=0, Lock=1, Control=2, Mod1(Alt)=3.
+		// Стандартные биты XKB модификаторов: Shift=0, Lock=1, Control=2, Mod1(Alt)=3, Mod2(NumLock)=4.
 		s.mu.Lock()
 		s.mods = Modifiers{
 			Shift: depressed&(1<<0) != 0,
@@ -542,6 +544,7 @@ func (s *wlSeatState) handleKeyboardEvent(ev wlEvent) {
 			Alt:   depressed&(1<<3) != 0,
 		}
 		s.capsLock = locked&(1<<1) != 0
+		s.numLock = locked&(1<<4) != 0
 		s.xkbGroup = group
 		s.mu.Unlock()
 
@@ -594,6 +597,7 @@ func (s *wlSeatState) startRepeat(surfID uint32, key uint32) {
 				curSurf := s.keyboardSurfaceID
 				mods := s.mods
 				caps := s.capsLock
+				numLock := s.numLock
 				group := s.xkbGroup
 				km := s.keymap
 				s.mu.Unlock()
@@ -605,7 +609,7 @@ func (s *wlSeatState) startRepeat(surfID uint32, key uint32) {
 				if win == nil {
 					return
 				}
-				vk, ch := translateEvdevKey(key, mods, caps, group, km)
+				vk, ch := translateEvdevKeyWithNumLock(key, mods, caps, numLock, group, km)
 				var keyChar rune
 				if ch != 0 && !mods.Ctrl && !mods.Alt {
 					keyChar = ch
@@ -915,6 +919,13 @@ func isXKBIdentChar(b byte) bool {
 }
 
 func translateEvdevKey(evCode uint32, mods Modifiers, caps bool, group uint32, km *wlKeymap) (uint32, rune) {
+	return translateEvdevKeyWithNumLock(evCode, mods, caps, true, group, km)
+}
+
+func translateEvdevKeyWithNumLock(evCode uint32, mods Modifiers, caps, numLock bool, group uint32, km *wlKeymap) (uint32, rune) {
+	if vk, ch, ok := translateEvdevKeypad(evCode, numLock, mods.Shift); ok {
+		return vk, ch
+	}
 	vk := evdevToVK(evCode)
 
 	if km != nil {
@@ -951,6 +962,80 @@ func translateEvdevKey(evCode uint32, mods Modifiers, caps bool, group uint32, k
 
 func isLetterRune(r rune) bool {
 	return (r >= 'a' && r <= 'z') || (r >= 'а' && r <= 'я') || r == 'ё'
+}
+
+// translateEvdevKeypad обрабатывает клавиши цифрового блока (NumPad) с учётом NumLock и Shift.
+func translateEvdevKeypad(evCode uint32, numLock, shift bool) (uint32, rune, bool) {
+	switch evCode {
+	case 55: // KP_Multiply
+		return 0x6A, '*', true
+	case 74: // KP_Subtract
+		return 0x6D, '-', true
+	case 78: // KP_Add
+		return 0x6B, '+', true
+	case 98: // KP_Divide
+		return 0x6F, '/', true
+	}
+
+	digitsMode := numLock != shift
+	switch evCode {
+	case 71: // KP_7 / Home
+		if digitsMode {
+			return 0x67, '7', true
+		}
+		return 0x24, 0, true
+	case 72: // KP_8 / Up
+		if digitsMode {
+			return 0x68, '8', true
+		}
+		return 0x26, 0, true
+	case 73: // KP_9 / PageUp
+		if digitsMode {
+			return 0x69, '9', true
+		}
+		return 0x21, 0, true
+	case 75: // KP_4 / Left
+		if digitsMode {
+			return 0x64, '4', true
+		}
+		return 0x25, 0, true
+	case 76: // KP_5 / Clear
+		if digitsMode {
+			return 0x65, '5', true
+		}
+		return 0x0C, 0, true
+	case 77: // KP_6 / Right
+		if digitsMode {
+			return 0x66, '6', true
+		}
+		return 0x27, 0, true
+	case 79: // KP_1 / End
+		if digitsMode {
+			return 0x61, '1', true
+		}
+		return 0x23, 0, true
+	case 80: // KP_2 / Down
+		if digitsMode {
+			return 0x62, '2', true
+		}
+		return 0x28, 0, true
+	case 81: // KP_3 / PageDown
+		if digitsMode {
+			return 0x63, '3', true
+		}
+		return 0x22, 0, true
+	case 82: // KP_0 / Insert
+		if digitsMode {
+			return 0x60, '0', true
+		}
+		return 0x2D, 0, true
+	case 83: // KP_Decimal / Delete
+		if digitsMode {
+			return 0x6E, '.', true
+		}
+		return 0x2E, 0, true
+	}
+	return 0, 0, false
 }
 
 func evdevIsExtended(code uint32) bool {
@@ -1301,6 +1386,23 @@ func xkbSymNameToRune(name string) rune {
 
 var xkbNamedSyms = map[string]rune{
 	"space":           ' ',
+	"KP_0":            '0',
+	"KP_1":            '1',
+	"KP_2":            '2',
+	"KP_3":            '3',
+	"KP_4":            '4',
+	"KP_5":            '5',
+	"KP_6":            '6',
+	"KP_7":            '7',
+	"KP_8":            '8',
+	"KP_9":            '9',
+	"KP_Multiply":     '*',
+	"KP_Add":          '+',
+	"KP_Separator":    ',',
+	"KP_Subtract":     '-',
+	"KP_Decimal":      '.',
+	"KP_Divide":       '/',
+	"KP_Equal":        '=',
 	"exclam":          '!',
 	"quotedbl":        '"',
 	"numbersign":      '#',
