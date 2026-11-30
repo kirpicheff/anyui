@@ -422,13 +422,13 @@ func getCSDTitleFont(scale float32) font.Face {
 		paths := []string{
 			"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 			"/usr/share/fonts/TTF/DejaVuSans.ttf",
+			"/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+			"/usr/share/fonts/dejavu/DejaVuSans.ttf",
+			"/usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf",
 			"/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+			"/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
+			"/usr/share/fonts/noto/NotoSans-Regular.ttf",
 			"/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-		}
-		if out, err := exec.Command("fc-match", "-f", "%{file}", "sans").Output(); err == nil {
-			if p := strings.TrimSpace(string(out)); p != "" {
-				paths = append([]string{p}, paths...)
-			}
 		}
 		for _, p := range paths {
 			data, err := os.ReadFile(p)
@@ -438,6 +438,16 @@ func getCSDTitleFont(scale float32) font.Face {
 			if f, err := opentype.Parse(data); err == nil {
 				csdFontOT = f
 				return
+			}
+		}
+		if out, err := exec.Command("fc-match", "-f", "%{file}", "sans-serif").Output(); err == nil {
+			if p := strings.TrimSpace(string(out)); p != "" {
+				if data, err := os.ReadFile(p); err == nil {
+					if f, err := opentype.Parse(data); err == nil {
+						csdFontOT = f
+						return
+					}
+				}
 			}
 		}
 	})

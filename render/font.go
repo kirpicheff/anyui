@@ -4,6 +4,9 @@ import (
 	"image"
 	"math"
 	"os"
+	"os/exec"
+	"runtime"
+	"strings"
 	"sync"
 
 	"golang.org/x/image/font"
@@ -283,6 +286,17 @@ func (fm *FontManager) AddFallbackFile(path string) error {
 	return fm.AddFallbackBytes(data)
 }
 
+func fcMatchFont(pattern string) string {
+	if runtime.GOOS != "linux" {
+		return ""
+	}
+	out, err := exec.Command("fc-match", "-f", "%{file}", pattern).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
 // LoadDefaultSystemFont загружает стандартный системный шрифт ОС, а также Bold, Mono и fallback-шрифты.
 func LoadDefaultSystemFont() (*FontManager, error) {
 	regularCandidates := []string{
@@ -295,6 +309,13 @@ func LoadDefaultSystemFont() (*FontManager, error) {
 		`/Library/Fonts/Arial.ttf`,
 		`/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf`,
 		`/usr/share/fonts/TTF/DejaVuSans.ttf`,
+		`/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf`,
+		`/usr/share/fonts/dejavu/DejaVuSans.ttf`,
+		`/usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf`,
+		`/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf`,
+		`/usr/share/fonts/google-noto/NotoSans-Regular.ttf`,
+		`/usr/share/fonts/noto/NotoSans-Regular.ttf`,
+		`/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf`,
 	}
 	var fm *FontManager
 	var lastErr error
@@ -305,6 +326,15 @@ func LoadDefaultSystemFont() (*FontManager, error) {
 			break
 		}
 		lastErr = err
+	}
+	if fm == nil {
+		if p := fcMatchFont("sans-serif"); p != "" {
+			if loaded, err := NewFontFromFile(p); err == nil {
+				fm = loaded
+			} else {
+				lastErr = err
+			}
+		}
 	}
 	if fm == nil {
 		return nil, lastErr
@@ -318,10 +348,23 @@ func LoadDefaultSystemFont() (*FontManager, error) {
 		`/System/Library/Fonts/SFNS.ttf`,
 		`/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf`,
 		`/usr/share/fonts/TTF/DejaVuSans-Bold.ttf`,
+		`/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf`,
+		`/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf`,
+		`/usr/share/fonts/liberation-sans/LiberationSans-Bold.ttf`,
+		`/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf`,
+		`/usr/share/fonts/google-noto/NotoSans-Bold.ttf`,
+		`/usr/share/fonts/noto/NotoSans-Bold.ttf`,
 	}
+	boldLoaded := false
 	for _, p := range boldCandidates {
 		if fm.RegisterFontFile(FontBold, p) == nil {
+			boldLoaded = true
 			break
+		}
+	}
+	if !boldLoaded {
+		if p := fcMatchFont("sans-serif:bold"); p != "" {
+			_ = fm.RegisterFontFile(FontBold, p)
 		}
 	}
 
@@ -333,10 +376,23 @@ func LoadDefaultSystemFont() (*FontManager, error) {
 		`/Library/Fonts/Courier New.ttf`,
 		`/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf`,
 		`/usr/share/fonts/TTF/DejaVuSansMono.ttf`,
+		`/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf`,
+		`/usr/share/fonts/dejavu/DejaVuSansMono.ttf`,
+		`/usr/share/fonts/liberation-mono/LiberationMono-Regular.ttf`,
+		`/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf`,
+		`/usr/share/fonts/google-noto/NotoSansMono-Regular.ttf`,
+		`/usr/share/fonts/noto/NotoSansMono-Regular.ttf`,
 	}
+	monoLoaded := false
 	for _, p := range monoCandidates {
 		if fm.RegisterFontFile(FontMono, p) == nil {
+			monoLoaded = true
 			break
+		}
+	}
+	if !monoLoaded {
+		if p := fcMatchFont("monospace"); p != "" {
+			_ = fm.RegisterFontFile(FontMono, p)
 		}
 	}
 
