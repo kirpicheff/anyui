@@ -59,6 +59,10 @@ var (
 	procEmptyClipboard            = modUser32.NewProc("EmptyClipboard")
 	procGetClipboardData          = modUser32.NewProc("GetClipboardData")
 	procSetClipboardData          = modUser32.NewProc("SetClipboardData")
+	procGetGUIThreadInfo          = modUser32.NewProc("GetGUIThreadInfo")
+	procWindowFromPoint           = modUser32.NewProc("WindowFromPoint")
+	procGetAncestor               = modUser32.NewProc("GetAncestor")
+	procGetClassNameW             = modUser32.NewProc("GetClassNameW")
 
 	procGetModuleHandleW   = modKernel32.NewProc("GetModuleHandleW")
 	procGetModuleFileNameW = modKernel32.NewProc("GetModuleFileNameW")
@@ -155,6 +159,9 @@ const (
 
 	dwmwaUseImmersiveDarkMode    = 20
 	dwmwaUseImmersiveDarkModeOld = 19
+
+	guiInMoveSize = 0x0002
+	gaRoot        = 2
 )
 
 type wndClassExW struct {
@@ -204,6 +211,18 @@ type minMaxInfo struct {
 	ptMaxPosition  point
 	ptMinTrackSize point
 	ptMaxTrackSize point
+}
+
+type guiThreadInfo struct {
+	cbSize        uint32
+	flags         uint32
+	hwndActive    windows.Handle
+	hwndFocus     windows.Handle
+	hwndCapture   windows.Handle
+	hwndMenuOwner windows.Handle
+	hwndMoveSize  windows.Handle
+	hwndCaret     windows.Handle
+	rcCaret       rect
 }
 
 var (
@@ -1310,12 +1329,44 @@ func anyWindowInSizeMove() bool {
 	return false
 }
 
+func windowFromPoint(pt point) windows.Handle {
+	var hwnd uintptr
+	if unsafe.Sizeof(uintptr(0)) == 8 {
+		packed := uint64(uint32(pt.x)) | (uint64(uint32(pt.y)) << 32)
+		hwnd, _, _ = procWindowFromPoint.Call(uintptr(packed))
+	} else {
+		hwnd, _, _ = procWindowFromPoint.Call(uintptr(uint32(pt.x)), uintptr(uint32(pt.y)))
+	}
+	return windows.Handle(hwnd)
+}
+
+func isOLEDragClassName(className string) bool {
+	return className == "CLIPBRDWNDCLASS" || className == "OleMainThreadWndClass"
+}
+
+func isOLEDragCaptureWindow(hwnd windows.Handle) bool {
+	if hwnd == 0 {
+		return false
+	}
+	var buf [128]uint16
+	n, _, _ := procGetClassNameW.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	runtime.KeepAlive(&buf)
+	if n == 0 {
+		return false
+	}
+	return isOLEDragClassName(windows.UTF16ToString(buf[:n]))
+}
+
+func (w *win32Window) cancelElevatedDrag() {
+	if w.externalDragActive {
+		w.externalDragActive = false
+		w.emit(Event{Type: EventDragLeave})
+	}
+}
+
 func (w *win32Window) pollElevatedDrag() {
 	if w.inSizeMove || anyWindowInSizeMove() {
-		if w.externalDragActive {
-			w.externalDragActive = false
-			w.emit(Event{Type: EventDragLeave})
-		}
+		w.cancelElevatedDrag()
 		return
 	}
 
@@ -1324,10 +1375,7 @@ func (w *win32Window) pollElevatedDrag() {
 
 	if !lbuttonDown {
 		w.lbuttonDownInside = false
-		if w.externalDragActive {
-			w.externalDragActive = false
-			w.emit(Event{Type: EventDragLeave})
-		}
+		w.cancelElevatedDrag()
 		return
 	}
 
@@ -1336,16 +1384,43 @@ func (w *win32Window) pollElevatedDrag() {
 		return
 	}
 
-	// Кнопка зажата снаружи окна — проверяем попадание курсора в клиентскую область
-	var pt point
-	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
-	runtime.KeepAlive(&pt)
+	// Проверяем состояние активного GUI-потока:
+	// 1) если в системе идёт перетаскивание или ресайз любого окна (GUI_INMOVESIZE) — игнорируем;
+	// 2) при реальном OLE DoDragDrop захват мыши держит системное OLE-окно
+	//    (CLIPBRDWNDCLASS / OleMainThreadWndClass), а не обычное окно приложения.
+	gti := guiThreadInfo{cbSize: uint32(unsafe.Sizeof(guiThreadInfo{}))}
+	gtiOK, _, _ := procGetGUIThreadInfo.Call(0, uintptr(unsafe.Pointer(&gti)))
+	runtime.KeepAlive(&gti)
+	if gtiOK != 0 {
+		if (gti.flags&guiInMoveSize) != 0 || !isOLEDragCaptureWindow(gti.hwndCapture) {
+			w.cancelElevatedDrag()
+			return
+		}
+	}
 
-	procScreenToClient.Call(uintptr(w.hwnd), uintptr(unsafe.Pointer(&pt)))
-	runtime.KeepAlive(&pt)
+	// Кнопка зажата снаружи окна — проверяем, что под курсором действительно наше окно,
+	// а не перекрывающее окно другого приложения (SysDragImage имеет WS_EX_TRANSPARENT и не мешает).
+	var screenPt point
+	procGetCursorPos.Call(uintptr(unsafe.Pointer(&screenPt)))
+	runtime.KeepAlive(&screenPt)
 
-	x := int(pt.x)
-	y := int(pt.y)
+	hwndUnder := windowFromPoint(screenPt)
+	if hwndUnder == 0 {
+		w.cancelElevatedDrag()
+		return
+	}
+	rootUnder, _, _ := procGetAncestor.Call(uintptr(hwndUnder), gaRoot)
+	if windows.Handle(rootUnder) != w.hwnd {
+		w.cancelElevatedDrag()
+		return
+	}
+
+	clientPt := screenPt
+	procScreenToClient.Call(uintptr(w.hwnd), uintptr(unsafe.Pointer(&clientPt)))
+	runtime.KeepAlive(&clientPt)
+
+	x := int(clientPt.x)
+	y := int(clientPt.y)
 
 	inside := x >= 0 && y >= 0 && x < w.width && y < w.height
 	if inside {
@@ -1366,9 +1441,6 @@ func (w *win32Window) pollElevatedDrag() {
 			})
 		}
 	} else {
-		if w.externalDragActive {
-			w.externalDragActive = false
-			w.emit(Event{Type: EventDragLeave})
-		}
+		w.cancelElevatedDrag()
 	}
 }
