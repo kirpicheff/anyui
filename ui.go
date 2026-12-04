@@ -39,6 +39,7 @@ const (
 	KeyX         Key = ui.KeyX
 	KeyY         Key = ui.KeyY
 	KeyZ         Key = ui.KeyZ
+	KeyF12       Key = ui.KeyF12
 )
 
 // MouseButton задаёт кнопку мыши для событий InteractiveCanvas.

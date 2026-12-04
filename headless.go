@@ -144,6 +144,9 @@ func NewHeadless(cfg Config, drawFn ...func(*UI)) (*Headless, error) {
 	if cfg.Strings != nil {
 		ctx.Strings = *cfg.Strings
 	}
+	if cfg.Profiler != nil {
+		applyProfilerConfig(ctx, cfg.Profiler, app)
+	}
 
 	var fn func(*UI)
 	if len(drawFn) > 0 && drawFn[0] != nil {

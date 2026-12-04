@@ -757,15 +757,15 @@ func writeShortLLMs(out *bytes.Buffer, version string, idx *apiIndex) {
 	out.WriteString("```\n\n")
 
 	out.WriteString("## Карта API (полные сигнатуры и структуры — в `llms-full.txt`)\n\n")
-	out.WriteString("- **Приложение (`App`):** `anyui.NewApp`, `App.Run`, `App.Dispatch`, `App.OpenWindow`, `App.MainWindow`, `App.Show`, `App.Quit`, `App.SetStrings`, `App.SetTrayMenu`, `App.SetTrayIcon`, `App.SetTrayTooltip`, `App.ShowNotification`.\n")
-	out.WriteString("- **Окно (`Window`):** `Window.SetTitle`, `Window.SetCustomCursor`, `Window.SetSize`, `Window.SetPosition`, `Window.Position`, `Window.SetIcon`, `Window.SetTheme`, `Window.SetStrings`, `Window.SetDarkTitle`, `Window.SetTitleBarColors`, `Window.SetHideOnClose`, `Window.SetOnClose`, `Window.SetOnMove`, `Window.SetOnMoveEnd`, `Window.SetReattachTabID`, `Window.ReattachTabID`, `Window.SetOnDropFiles`, `Window.SetOnDragEnter`, `Window.SetOnDragOver`, `Window.SetOnDragLeave`, `Window.Show`, `Window.Hide`, `Window.BringToFront`, `Window.Minimize`, `Window.Maximize`, `Window.Restore`, `Window.IsMinimized`, `Window.IsMaximized`, `Window.IsFullscreen`, `Window.SetFullscreen`, `Window.SetAlwaysOnTop`, `Window.IsAlwaysOnTop`, `Window.State`, `Window.RestoreState`, `Window.ClipboardText`, `Window.SetClipboardText`, `Window.ClipboardImage`, `Window.SetClipboardImage`, `Window.NativeHandle`, `Window.Invalidate`, `Window.WakeUp`, `Window.Close`.\n")
+	out.WriteString("- **Приложение (`App`):** `anyui.NewApp`, `App.Run`, `App.Dispatch`, `App.OpenWindow`, `App.MainWindow`, `App.Show`, `App.Quit`, `App.SetStrings`, `App.SetTrayMenu`, `App.SetTrayIcon`, `App.SetTrayTooltip`, `App.ShowNotification`, `App.StartPprof`, `App.StopPprof`, `App.PprofAddr`.\n")
+	out.WriteString("- **Окно (`Window`):** `Window.SetTitle`, `Window.SetCustomCursor`, `Window.SetSize`, `Window.SetPosition`, `Window.Position`, `Window.SetIcon`, `Window.SetTheme`, `Window.SetStrings`, `Window.SetDarkTitle`, `Window.SetTitleBarColors`, `Window.SetHideOnClose`, `Window.SetOnClose`, `Window.SetOnMove`, `Window.SetOnMoveEnd`, `Window.SetReattachTabID`, `Window.ReattachTabID`, `Window.SetOnDropFiles`, `Window.SetOnDragEnter`, `Window.SetOnDragOver`, `Window.SetOnDragLeave`, `Window.Show`, `Window.Hide`, `Window.BringToFront`, `Window.Minimize`, `Window.Maximize`, `Window.Restore`, `Window.IsMinimized`, `Window.IsMaximized`, `Window.IsFullscreen`, `Window.SetFullscreen`, `Window.SetAlwaysOnTop`, `Window.IsAlwaysOnTop`, `Window.State`, `Window.RestoreState`, `Window.ClipboardText`, `Window.SetClipboardText`, `Window.ClipboardImage`, `Window.SetClipboardImage`, `Window.NativeHandle`, `Window.SetProfilerOverlay`, `Window.ProfilerOverlay`, `Window.ProfilerStats`, `Window.Invalidate`, `Window.WakeUp`, `Window.Close`.\n")
 	out.WriteString("- **Раскладка и контейнеры (`UI`):** `Column`, `ColumnCentered`, `ColumnWith`, `ColumnFlex`, `Row`, `RowCentered`, `RowWith`, `RowFlex`, `Grid`, `Flow`, `FormLayout`, `FormRow`, `Padding`, `PaddingXY`, `Spacer`, `FlexSpacer`, `Expand`, `DockTop`, `DockBottom`, `Page`, `Card`, `ScrollView`, `Anchor`, `SplitPane`, `Collapsible`, `Accordion`, `LayoutRect`, `IDScope`, `PushID`, `PopID`.\n")
 	out.WriteString("- **Ввод и формы (`UI`):** `Button`, `IconButton`, `Hyperlink`, `Toggle`, `Checkbox`, `RadioButton`, `RadioGroup`, `TextInput`, `TextArea`, `MaskedInput`, `NumberInput`, `Slider`, `RangeSlider`, `Select`, `MultiSelect`, `TagInput`, `ColorPicker`, `DatePicker`, `TimePicker`, `DateTimePicker`.\n")
 	out.WriteString("- **Списки, деревья, таблицы и графики (`UI`):** `ListView`, `ListViewEx`, `TreeView`, `TreeViewEx`, `Table`, `TableEx`, `LogView`, `VirtualTextView`, `Sparkline`, `LineChart`, `BarChart`.\n")
 	out.WriteString("- **Текст, индикаторы и навигация (`UI`):** `Label`, `SelectableLabel`, `StatusDot`, `Badge`, `Separator`, `ProgressBar`, `Spinner`, `TabBar`, `MenuBar`, `Toolbar`, `StatusBar`, `Breadcrumbs`, `Pagination`, `TitleBar`, `TitleBarHitTest`.\n")
 	out.WriteString("- **Оверлеи и уведомления (`UI`):** `Modal`, `Popover`, `FloatingPanel`, `Drawer`, `ContextMenu`, `Tooltip`, `PushOverlay`, `PushNonBlockingOverlay`, `PushBackdrop`, `HasActiveOverlays`, `ActiveOverlayRects`, `ShowToast`, `SetToastPosition`, `SetToastOffset`.\n")
 	out.WriteString("- **Графика и слои (`UI`):** `Image`, `CanvasView`, `InteractiveCanvas`, `Canvas`, `DrawText`, `DrawTextMono`, `DrawSVG`, `StaticLayer`, `InvalidateStatic`, `RequestRedraw`, `CurrentArea`, `CurrentAreaPx`, `Scale`, `ScaleF`, `PxToDp`, `PxToDpf`.\n")
-	out.WriteString("- **Отладка и кеши (`UI`, в прикладном коде обычно не нужны):** `LastFrameStaticBlitted`, `LastDirtyRectsPx`, `SetDebugDirtyRect`, `SetSmartMouseMove`, `SkippedMouseMoves`, `GlyphCacheStats`, `ClearGlyphCache`, `ScaledImageCacheStats`, `ClearScaledImageCache`.\n")
+	out.WriteString("- **Отладка, профилировщик и кеши (`UI`, в прикладном коде обычно не нужны):** `LastFrameStaticBlitted`, `LastDirtyRectsPx`, `SetDebugDirtyRect`, `SetProfilerOverlay`, `ProfilerOverlay`, `ProfilerStats`, `SetSmartMouseMove`, `SkippedMouseMoves`, `GlyphCacheStats`, `ClearGlyphCache`, `ScaledImageCacheStats`, `ClearScaledImageCache`.\n")
 	out.WriteString("- **Ввод, буфер обмена, контекст и темы (`UI`):** `UI.App`, `UI.Window`, `Shortcut`, `FocusID`, `SetFocus`, `CaretPos`, `SetCaretPos`, `SetCursor`, `RegisterHoverArea`, `MousePosDp`, `MousePosPx`, `MousePressed`, `MouseDown`, `DoubleClicked`, `MiddleClicked`, `ClipboardText`, `SetClipboardText`, `ClipboardImage`, `SetClipboardImage`, `InvalidateRemember`, `ClearRemember`, `Theme`, `SetTheme`, `Strings`, `SetStrings`.\n")
 	out.WriteString("- **Холст (`Canvas`):** ")
 	canvasNames := sortedKeys(idx.methodNames["Canvas"])
@@ -859,7 +859,7 @@ func writeFullLLMs(out *bytes.Buffer, version string, idx *apiIndex) {
 		"LogEntry", "ChartSeries", "CanvasCallbacks", "CustomCursor", "KeyEvent", "DragPayload", "DragEvent",
 		"TrayConfig", "MenuItem", "Notification",
 		"FileDialogOptions", "FolderDialogOptions", "FileFilter",
-		"SingleInstanceConfig", "WindowState",
+		"SingleInstanceConfig", "WindowState", "ProfilerConfig", "ProfilerStats",
 		"Color", "Rect", "CornerRadii", "GradientStop", "LinearGradient", "RadialGradient", "BoxShadow", "PointF",
 		"Theme", "Strings", "TestHelper",
 	}
@@ -996,6 +996,7 @@ func lintOutputs(idx *apiIndex, shortText, fullText string) error {
 		"MiddleClicked":          true,
 		"LastFrameStaticBlitted": true,
 		"HasActiveOverlays":      true,
+		"ProfilerOverlay":        true,
 	}
 	semStart := strings.Index(shortText, "## Семантика возвращаемых значений")
 	if semStart < 0 {

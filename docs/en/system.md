@@ -298,4 +298,30 @@ The `anyui` core stays strictly software-rendered (no GPU/D3D11/OpenGL), while e
   - Pasteboard (`NSPasteboard` for UTF-8 text and PNG/TIFF images), `SingleInstance` via domain sockets.
   - Automatic system dark/light theme detection via `AppleInterfaceStyle`.
 
+---
+
+## Built-in UI Profiler (`ProfilerConfig` and `pprof`)
+
+`anyui` includes a built-in UI profiler with a non-blocking HUD overlay and a dedicated `pprof` HTTP server:
+
+```go
+app := anyui.NewApp(anyui.Config{
+    Title:  "My App",
+    Width:  1000,
+    Height: 650,
+    Profiler: &anyui.ProfilerConfig{
+        Overlay:   false,            // Open HUD overlay immediately on startup
+        ToggleKey: anyui.KeyF12,     // Hotkey to toggle HUD (defaults to KeyF12)
+        PprofAddr: "127.0.0.1:6060", // Optional /debug/pprof/ HTTP endpoint
+    },
+})
+```
+
+- **Production-safe hotkey:** `F12` is active **only** when `Config.Profiler != nil` (and `DisableHotkey == false`), preventing end users from accidentally toggling the overlay in production builds.
+- **HUD metrics:** FPS (actual rendered frames per second; `0` when idle due to on-demand rendering), last / average / max frame duration with a sparkline and `16.6 ms` budget line, allocations and bytes per second (`runtime.ReadMemStats` is sampled at most once per 500 ms and only while the HUD is open), `HeapAlloc`, goroutine count, `DirtyRect` percentage, `Static Blit` status, DPI scale, and active `pprof` address.
+- **Runtime control:**
+  - `app.StartPprof(addr)` / `app.StopPprof()` / `app.PprofAddr()` — start/stop a dedicated `http.ServeMux` serving `/debug/pprof/` (without touching `http.DefaultServeMux`; automatically shut down when `App.Run` exits).
+  - `win.SetProfilerOverlay(bool)` / `win.ProfilerOverlay()` / `win.ProfilerStats()` and matching methods on `*anyui.UI`.
+
+
 

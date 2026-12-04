@@ -32,6 +32,7 @@ const (
 	KeyX         uint32 = 0x58
 	KeyY         uint32 = 0x59
 	KeyZ         uint32 = 0x5A
+	KeyF12       uint32 = 0x7B
 )
 
 // KeyPress описывает одно нажатие клавиши за кадр.
@@ -255,6 +256,7 @@ type Context struct {
 	paintRequested        bool
 	debugDirtyRect        bool
 	prevDebugDirty        render.Rect
+	profiler              profilerState
 	prevPresentStale      bool
 	stalePresentRect      render.Rect
 	wakeOnlyFrame         bool
@@ -933,6 +935,10 @@ func (c *Context) HandleEvent(ev platform.Event) bool {
 		c.reorderScrollAccum = 0
 		redraw = true
 	case platform.EventKeyDown:
+		if c.profilerHandleKeyDown(ev.KeyCode, ev.Mods) {
+			redraw = true
+			break
+		}
 		if (c.reorderActive || c.reorderWidgetID != "") && ev.KeyCode == KeyEscape {
 			c.ResetReorder()
 			redraw = true
@@ -1003,6 +1009,13 @@ func (c *Context) Render(drawFn func(ctx *Context)) {
 	c.inRender = true
 	defer func() { c.inRender = false }()
 	defer platform.PerfSince("ui.render_total", platform.PerfNow())
+	profStart := c.profilerBeginFrame()
+	profRecorded := false
+	defer func() {
+		if !profRecorded {
+			c.profilerEndFrame(profStart)
+		}
+	}()
 
 	// Быстрый путь для фонового потокового кадра (EventWakeUp + Streaming):
 	// пропускаем полную очистку Canvas и перестроение дерева виджетов,
@@ -1078,6 +1091,14 @@ func (c *Context) Render(drawFn func(ctx *Context)) {
 		}
 	}
 
+	if !profStart.IsZero() {
+		c.profilerEndFrame(profStart)
+		profRecorded = true
+	}
+	if c.profilerOverlayActive() {
+		c.drawProfilerOverlay()
+	}
+
 	c.presentFrame(false)
 	c.syncAnimTimer()
 	c.syncToastTimer()
@@ -1092,7 +1113,7 @@ func (c *Context) canSkipFullFrameForToasts() bool {
 	if c.prevPresentW != w || c.prevPresentH != h || len(c.prevPresentPixels) != need {
 		return false
 	}
-	if c.debugDirtyRect || c.needsRedraw || c.layers.staticDirty {
+	if c.debugDirtyRect || c.profilerOverlayActive() || c.needsRedraw || c.layers.staticDirty {
 		return false
 	}
 	if c.Theme != c.lastTheme || c.DpiScale != c.lastScale {
@@ -1243,7 +1264,7 @@ func (c *Context) canSkipFullFrameForStreaming() bool {
 	if c.prevPresentW != w || c.prevPresentH != h || len(c.prevPresentPixels) != need {
 		return false
 	}
-	if c.debugDirtyRect || c.needsRedraw || c.layers.staticDirty {
+	if c.debugDirtyRect || c.profilerOverlayActive() || c.needsRedraw || c.layers.staticDirty {
 		return false
 	}
 	if c.Theme != c.lastTheme || c.DpiScale != c.lastScale {
@@ -1582,7 +1603,7 @@ func (c *Context) updateOverlayUnderlayRect(r render.Rect) {
 }
 
 func (c *Context) canSkipFullFrameForOverlayInput() bool {
-	if !c.keyInputOnlyFrame || c.wakeOnlyFrame || c.paintRequested || c.debugDirtyRect || c.needsRedraw || c.layers.staticDirty {
+	if !c.keyInputOnlyFrame || c.wakeOnlyFrame || c.paintRequested || c.debugDirtyRect || c.profilerOverlayActive() || c.needsRedraw || c.layers.staticDirty {
 		return false
 	}
 	if c.Theme != c.lastTheme || c.DpiScale != c.lastScale {
@@ -1804,7 +1825,7 @@ func (c *Context) renderOverlayInputOnly() bool {
 }
 
 func (c *Context) canSkipFullFrameForOverlayMouse() bool {
-	if !c.mouseInputOnlyFrame || c.wakeOnlyFrame || c.paintRequested || c.debugDirtyRect || c.needsRedraw || c.layers.staticDirty {
+	if !c.mouseInputOnlyFrame || c.wakeOnlyFrame || c.paintRequested || c.debugDirtyRect || c.profilerOverlayActive() || c.needsRedraw || c.layers.staticDirty {
 		return false
 	}
 	if c.Theme != c.lastTheme || c.DpiScale != c.lastScale {
@@ -2062,7 +2083,7 @@ func (c *Context) presentFrame(streamingOnly bool) {
 	// пропускаем computeDiffRect и копирование в prevPresentPixels, отправляя известную область напрямую.
 	// При streamingOnly == true оверлеи поверх streamingDirty уже перерисованы, поэтому PresentRect
 	// безопасен и при c.Overlays.HasActive().
-	if !forceFull && wakeOnly && !c.streamingDirty.Empty() && !c.debugDirtyRect &&
+	if !forceFull && wakeOnly && !c.streamingDirty.Empty() && !c.debugDirtyRect && !c.profilerOverlayActive() &&
 		(streamingOnly || !c.Overlays.HasActive()) && (c.Animator == nil || !c.Animator.HasActive()) {
 		sr := c.streamingDirty.Intersect(render.Rect{X: 0, Y: 0, W: w, H: h})
 		if !sr.Empty() {

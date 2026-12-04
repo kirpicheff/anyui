@@ -1,4 +1,4 @@
-# AnyUI (v0.8.18) — Полный справочник API
+# AnyUI (v0.8.20) — Полный справочник API
 
 Лёгкий кроссплатформенный UI-фреймворк на Go с программным 2D-рендерингом (без WebView2 и OpenGL/GPU).
 
@@ -199,6 +199,7 @@ const (
 	KeyX           Key = 0x58
 	KeyY           Key = 0x59
 	KeyZ           Key = 0x5A
+	KeyF12         Key = 0x7B
 )
 const (
 	MouseLeft      MouseButton = 1
@@ -338,6 +339,7 @@ type Config struct {
 	FontBold            []byte
 	FontMono            []byte
 	Strings             *Strings
+	Profiler            *ProfilerConfig // Настройки встроенного профилировщика UI (HUD-оверлей по F12 и pprof).
 	SingleInstance      *SingleInstanceConfig
 	Tray                *TrayConfig
 	Parent              *Window
@@ -660,6 +662,25 @@ type WindowState struct {
 	Maximized bool `json:"maximized"`
 }
 
+type ProfilerConfig struct {
+	Overlay       bool   // Открыть HUD-оверлей профилировщика сразу при старте окна.
+	ToggleKey     Key    // Горячая клавиша переключения оверлея (0 = KeyF12).
+	DisableHotkey bool   // Отключить переключение оверлея по горячей клавише.
+	PprofAddr     string // Адрес встроенного HTTP-сервера pprof (например, "127.0.0.1:6060"); пусто = выключен.
+}
+
+type ProfilerStats struct {
+	FPS              float64       // Частота отрисованных кадров за последнюю секунду (в простое 0).
+	FrameTime        time.Duration // Длительность последнего отрисованного кадра.
+	AvgFrameTime     time.Duration // Средняя длительность кадра за скользящее окно истории.
+	MaxFrameTime     time.Duration // Пиковая длительность кадра за скользящее окно истории.
+	AllocsPerSec     float64       // Среднее число аллокаций в секунду.
+	AllocBytesPerSec uint64        // Объём аллоцированной памяти в байтах в секунду.
+	HeapAlloc        uint64        // Текущий объём живых объектов в куче (байт).
+	NumGoroutine     int           // Текущее число горутин.
+	FramesTotal      uint64        // Общее число отрисованных кадров с момента включения профилировщика.
+}
+
 type Color struct {
 	R, G, B, A uint8
 }
@@ -783,6 +804,7 @@ type TestHelper interface {
 func (a *App) Dispatch(fn func())
 func (a *App) MainWindow() *Window
 func (a *App) OpenWindow(cfg Config, drawFn func(ui *UI)) (*Window, error)
+func (a *App) PprofAddr() string
 func (a *App) Quit()
 func (a *App) Run(drawFn func(ui *UI)) error
 func (a *App) SetStrings(s Strings)
@@ -791,6 +813,8 @@ func (a *App) SetTrayMenu(items []MenuItem)
 func (a *App) SetTrayTooltip(tooltip string) error
 func (a *App) Show()
 func (a *App) ShowNotification(n Notification) error
+func (a *App) StartPprof(addr string) (string, error)
+func (a *App) StopPprof() error
 ```
 
 ## Методы `Window`
@@ -810,6 +834,8 @@ func (w *Window) Maximize()
 func (w *Window) Minimize()
 func (w *Window) NativeHandle() uintptr
 func (w *Window) Position() (xPx, yPx int)
+func (w *Window) ProfilerOverlay() bool
+func (w *Window) ProfilerStats() ProfilerStats
 func (w *Window) ReattachTabID() string
 func (w *Window) Restore()
 func (w *Window) RestoreState(state WindowState)
@@ -829,6 +855,7 @@ func (w *Window) SetOnDropFiles(fn func(files []string, xPx, yPx int))
 func (w *Window) SetOnMove(fn func(xPx, yPx int))
 func (w *Window) SetOnMoveEnd(fn func(xPx, yPx int))
 func (w *Window) SetPosition(xPx, yPx int)
+func (w *Window) SetProfilerOverlay(enabled bool)
 func (w *Window) SetReattachTabID(tabID string)
 func (w *Window) SetSize(widthPx, heightPx int)
 func (w *Window) SetStrings(s Strings)
@@ -954,6 +981,8 @@ func (u *UI) Page(cfg PageConfig, headerFn, bodyFn, footerFn func())
 func (u *UI) Pagination(id string, currentPage *int, totalPages int, opts ...Option) bool
 func (u *UI) PopID()
 func (u *UI) Popover(id string, open *bool, anchor Rect, fn func(), opts ...Option)
+func (u *UI) ProfilerOverlay() bool
+func (u *UI) ProfilerStats() ProfilerStats
 func (u *UI) ProgressBar(progress float32, opts ...Option)
 func (u *UI) PushBackdrop(bounds Rect, color Color)
 func (u *UI) PushID(key any)
@@ -983,6 +1012,7 @@ func (u *UI) SetClipboardText(text string) error
 func (u *UI) SetCursor(cursor CursorType)
 func (u *UI) SetDebugDirtyRect(enabled bool)
 func (u *UI) SetFocus(id string)
+func (u *UI) SetProfilerOverlay(enabled bool)
 func (u *UI) SetSmartMouseMove(enabled bool)
 func (u *UI) SetStrings(s Strings)
 func (u *UI) SetTheme(theme Theme)

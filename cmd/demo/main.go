@@ -232,6 +232,7 @@ func main() {
 		MinWidth:        820,
 		MinHeight:       560,
 		Theme:           anyui.NavyTheme(),
+		Profiler:        &anyui.ProfilerConfig{},
 		AcceptDropFiles: true,
 		HideOnClose:     false,
 		OnDragEnter: func(xPx, yPx int, hasFiles bool) {

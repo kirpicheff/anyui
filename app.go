@@ -67,6 +67,7 @@ type Config struct {
 	FontBold            []byte
 	FontMono            []byte
 	Strings             *Strings
+	Profiler            *ProfilerConfig // Настройки встроенного профилировщика UI (HUD-оверлей по F12 и pprof).
 	SingleInstance      *SingleInstanceConfig
 	Tray                *TrayConfig
 	Parent              *Window
@@ -95,6 +96,7 @@ type App struct {
 	mainWin     *Window
 	tray        platform.Tray
 	singleGuard *SingleInstanceGuard
+	pprof       pprofServerState
 	quitting    bool
 
 	dispatchMu    sync.Mutex
@@ -145,6 +147,15 @@ func (a *App) Run(drawFn func(ui *UI)) error {
 			a.singleGuard = nil
 		}()
 	}
+
+	if a.cfg.Profiler != nil && a.cfg.Profiler.PprofAddr != "" {
+		if _, err := a.StartPprof(a.cfg.Profiler.PprofAddr); err != nil {
+			return err
+		}
+	}
+	defer func() {
+		_ = a.StopPprof()
+	}()
 
 	fm, err := a.initFontManager()
 	if err != nil {
@@ -261,6 +272,11 @@ func (a *App) createWindow(cfg Config, drawFn func(*UI)) (*Window, error) {
 		ctx.Strings = *cfg.Strings
 	} else if a.cfg.Strings != nil {
 		ctx.Strings = *a.cfg.Strings
+	}
+	if cfg.Profiler != nil {
+		applyProfilerConfig(ctx, cfg.Profiler, a)
+	} else if a.cfg.Profiler != nil {
+		applyProfilerConfig(ctx, a.cfg.Profiler, a)
 	}
 
 	w := &Window{

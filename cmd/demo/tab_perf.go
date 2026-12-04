@@ -314,6 +314,55 @@ func (st *demoState) drawTabPerf(ui *anyui.UI) {
 					}, anyui.Width(355), anyui.Height(170), anyui.Padding(10))
 				}},
 			)
+
+			ui.Separator()
+
+			// 5. Встроенный профилировщик UI (HUD-оверлей по F12 и pprof)
+			ui.Label("5. Встроенный профилировщик UI (HUD-оверлей по F12 и pprof)", anyui.FontSize(13), anyui.Bold())
+			ui.Card(func() {
+				ui.Column(8, func() {
+					profOn := ui.ProfilerOverlay()
+					pprofAddr := st.app.PprofAddr()
+					stats := ui.ProfilerStats()
+
+					ui.RowCentered(10, 32, func() {
+						if ui.Toggle("perf_prof_hud", "HUD-оверлей профилировщика (F12)", &profOn) {
+							ui.SetProfilerOverlay(profOn)
+						}
+						if pprofAddr == "" {
+							if ui.Button("perf_pprof_start", "Запустить pprof (127.0.0.1:6060)", anyui.Primary()) {
+								if addr, err := st.app.StartPprof("127.0.0.1:6060"); err != nil {
+									st.statusMsg = fmt.Sprintf("Ошибка запуска pprof: %v", err)
+								} else {
+									st.statusMsg = fmt.Sprintf("pprof запущен: http://%s/debug/pprof/", addr)
+								}
+							}
+						} else {
+							if ui.Button("perf_pprof_stop", "Остановить pprof", anyui.Danger()) {
+								if err := st.app.StopPprof(); err != nil {
+									st.statusMsg = fmt.Sprintf("Ошибка остановки pprof: %v", err)
+								} else {
+									st.statusMsg = "pprof-сервер остановлен"
+								}
+							}
+						}
+					})
+
+					pprofStatus := "выключен"
+					if pprofAddr != "" {
+						pprofStatus = "http://" + pprofAddr + "/debug/pprof/"
+					}
+					ui.Label(fmt.Sprintf("FPS: %.1f | Кадр: %.2f мс (avg %.2f / max %.2f) | Аллокации: %.0f/с | Heap: %.1f МБ | pprof: %s",
+						stats.FPS,
+						float64(stats.FrameTime)/1e6,
+						float64(stats.AvgFrameTime)/1e6,
+						float64(stats.MaxFrameTime)/1e6,
+						stats.AllocsPerSec,
+						float64(stats.HeapAlloc)/(1024*1024),
+						pprofStatus,
+					), anyui.FontSize(11), anyui.TextColor(th.TextMuted))
+				})
+			}, anyui.Padding(12))
 		})
 	})
 }

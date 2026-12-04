@@ -298,4 +298,30 @@ child, err := app.OpenWindow(anyui.Config{
   - Буфер обмена `NSPasteboard` (текст и PNG/TIFF), `SingleInstance` через UNIX-сокет.
   - Определение темы macOS через `AppleInterfaceStyle` (`Dark` / `Light`).
 
+---
+
+## Встроенный профилировщик UI (`ProfilerConfig` и `pprof`)
+
+Для диагностики производительности кадров и памяти в `anyui` встроен профилировщик с HUD-оверлеем и выделенным HTTP-сервером `pprof`:
+
+```go
+app := anyui.NewApp(anyui.Config{
+    Title:  "My App",
+    Width:  1000,
+    Height: 650,
+    Profiler: &anyui.ProfilerConfig{
+        Overlay:   false,            // Открыть HUD сразу при старте
+        ToggleKey: anyui.KeyF12,     // Клавиша переключения HUD (по умолчанию KeyF12)
+        PprofAddr: "127.0.0.1:6060", // Опциональный HTTP-сервер /debug/pprof/
+    },
+})
+```
+
+- **Безопасность в релизе:** горячая клавиша `F12` активна **только** если передан `Config.Profiler != nil` (и `DisableHotkey == false`), поэтому в продакшен-сборках без `Profiler` пользователь случайно не откроет оверлей.
+- **Метрики в HUD-оверлее:** FPS (частота реально отрисованных кадров; в простое `0`, т.к. рендер on-demand), время последнего / среднего / пикового кадра с мини-графиком и линией бюджета `16.6 ms`, число аллокаций и байт в секунду (`runtime.ReadMemStats` вызывается не чаще раза в 500 мс и только при открытом HUD), объём `HeapAlloc`, число горутин, процент `DirtyRect`, статус `Static Blit`, DPI scale и адрес `pprof`.
+- **Программное управление в рантайме:**
+  - `app.StartPprof(addr)` / `app.StopPprof()` / `app.PprofAddr()` — запуск и остановка выделенного `http.ServeMux` с `/debug/pprof/` (не затрагивает `http.DefaultServeMux`, автоматически останавливается при завершении `App.Run`).
+  - `win.SetProfilerOverlay(bool)` / `win.ProfilerOverlay()` / `win.ProfilerStats()` и аналогичные методы на `*anyui.UI`.
+
+
 
