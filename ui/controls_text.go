@@ -718,15 +718,13 @@ func (c *Context) WrapTextLines(runes []rune, maxW, pxSize int, style render.Fon
 			continue
 		}
 		cur := rl.start
+		opts := render.TextRenderOptions{Style: style}
 		for cur < rl.end {
-			end := cur
-			for end < rl.end {
-				w, _ := c.Font.MeasureTextStyled(string(runes[cur:end+1]), pxSize, style)
-				if w > maxW && end > cur {
-					break
-				}
-				end++
+			fit, _ := c.Font.FitRunesWidth(runes[cur:rl.end], maxW, pxSize, opts)
+			if fit == 0 {
+				fit = 1
 			}
+			end := cur + fit
 			if end < rl.end {
 				breakPos := -1
 				for k := end - 1; k >= cur; k-- {

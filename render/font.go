@@ -85,17 +85,21 @@ type faceEntry struct {
 }
 
 type fontSet struct {
-	mu       sync.Mutex
-	sfntFont *sfnt.Font
-	faces    map[int]*faceEntry
-	glyphs   *lruCache[glyphKey, *cachedGlyph]
+	mu           sync.Mutex
+	sfntFont     *sfnt.Font
+	sfntBuf      sfnt.Buffer
+	hasASCII     [128]uint8 // 0 — не проверено, 1 — отсутствует, 2 — присутствует
+	hasRuneCache map[rune]bool
+	faces        map[int]*faceEntry
+	glyphs       *lruCache[glyphKey, *cachedGlyph]
 }
 
 func newFontSet(f *sfnt.Font) *fontSet {
 	return &fontSet{
-		sfntFont: f,
-		faces:    make(map[int]*faceEntry),
-		glyphs:   newLRUCache[glyphKey, *cachedGlyph](defaultAlphaGlyphCacheCap, 0),
+		sfntFont:     f,
+		hasRuneCache: make(map[rune]bool, 128),
+		faces:        make(map[int]*faceEntry),
+		glyphs:       newLRUCache[glyphKey, *cachedGlyph](defaultAlphaGlyphCacheCap, 0),
 	}
 }
 
@@ -103,9 +107,31 @@ func (fs *fontSet) hasRune(r rune) bool {
 	if fs == nil || fs.sfntFont == nil {
 		return false
 	}
-	var buf sfnt.Buffer
-	idx, err := fs.sfntFont.GlyphIndex(&buf, r)
-	return err == nil && idx != 0
+	fs.mu.Lock()
+	if r >= 0 && r < 128 {
+		if st := fs.hasASCII[r]; st != 0 {
+			fs.mu.Unlock()
+			return st == 2
+		}
+		idx, err := fs.sfntFont.GlyphIndex(&fs.sfntBuf, r)
+		ok := err == nil && idx != 0
+		if ok {
+			fs.hasASCII[r] = 2
+		} else {
+			fs.hasASCII[r] = 1
+		}
+		fs.mu.Unlock()
+		return ok
+	}
+	if ok, cached := fs.hasRuneCache[r]; cached {
+		fs.mu.Unlock()
+		return ok
+	}
+	idx, err := fs.sfntFont.GlyphIndex(&fs.sfntBuf, r)
+	ok := err == nil && idx != 0
+	fs.hasRuneCache[r] = ok
+	fs.mu.Unlock()
+	return ok
 }
 
 func (fs *fontSet) getFace(sizePx int) *faceEntry {
@@ -696,6 +722,46 @@ func (fm *FontManager) MeasureTextWithOptions(text string, sizePx int, opts Text
 		prevSet = curSet
 	}
 	return penX.Ceil(), fe.lineHeight
+}
+
+// FitRunesWidth за один линейный проход O(N) без аллокаций вычисляет максимальное число рун
+// от начала среза runes, помещающихся в ширину maxW пикселей, и их суммарную ширину.
+func (fm *FontManager) FitRunesWidth(runes []rune, maxW, sizePx int, opts TextRenderOptions) (count int, width int) {
+	if fm == nil || len(runes) == 0 || maxW <= 0 {
+		return 0, 0
+	}
+	if sizePx < 6 {
+		sizePx = 6
+	}
+	var penX fixed.Int26_6
+	var prevR rune
+	var prevSet *fontSet
+	spacing := fixed.Int26_6(math.Round(float64(opts.LetterSpacingPx) * 64))
+
+	for i, r := range runes {
+		curSet := fm.resolveFontSet(opts.Style, r)
+		nextPenX := penX
+		if curSet != nil {
+			if prevSet != nil {
+				nextPenX += spacing
+				if curSet == prevSet {
+					nextPenX += curSet.kern(sizePx, prevR, r)
+				}
+			}
+			if g := curSet.getGlyph(r, sizePx, 0); g != nil {
+				nextPenX += g.advance
+			}
+		}
+		if nextPenX.Ceil() > maxW {
+			return i, penX.Ceil()
+		}
+		penX = nextPenX
+		if curSet != nil {
+			prevR = r
+			prevSet = curSet
+		}
+	}
+	return len(runes), penX.Ceil()
 }
 
 // DrawText рисует строку текста начертанием Regular, где (x, y) — левый верхний угол строки.

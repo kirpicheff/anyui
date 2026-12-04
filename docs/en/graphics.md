@@ -41,6 +41,15 @@ canvas.DrawBoxShadow(cardRect, anyui.BoxShadow{
 	Radii:   anyui.UniformRadii(12),
 })
 
+// For opaque cards and overlays, use DrawBoxShadowOuter —
+// it skips the inner area of the rectangle and is significantly faster.
+canvas.DrawBoxShadowOuter(cardRect, anyui.BoxShadow{
+	OffsetY: 6,
+	Blur:    18,
+	Color:   anyui.RGBA(0, 0, 0, 90),
+	Radii:   anyui.UniformRadii(12),
+})
+
 // Blur background under a semi-transparent panel
 canvas.BackdropBlur(panelRect, 8, anyui.UniformRadii(12))
 ```

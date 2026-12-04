@@ -214,7 +214,13 @@ func (c *Context) textFieldContextMenu(id string, anchor render.Rect, value *str
 	if st.Disabled || value == nil {
 		return
 	}
-	if c.RightMousePressed && !c.IsInputBlocked() && anchor.Contains(c.RightMouseX, c.RightMouseY) {
+	rightClickHere := c.RightMousePressed && anchor.Contains(c.RightMouseX, c.RightMouseY)
+	if !rightClickHere {
+		if len(c.openState) == 0 || !c.openState["cm:"+c.ResolveID("ctx", "txt_cm:"+id)] {
+			return
+		}
+	}
+	if rightClickHere && !c.IsInputBlocked() {
 		c.FocusID = id
 	}
 	runes := []rune(*value)
@@ -321,7 +327,13 @@ func (c *Context) textFieldContextMenu(id string, anchor render.Rect, value *str
 
 // selectableContextMenu открывает контекстное меню для SelectableLabel («Копировать», «Выделить всё»).
 func (c *Context) selectableContextMenu(id string, anchor render.Rect, text string) {
-	if c.RightMousePressed && !c.IsInputBlocked() && anchor.Contains(c.RightMouseX, c.RightMouseY) {
+	rightClickHere := c.RightMousePressed && anchor.Contains(c.RightMouseX, c.RightMouseY)
+	if !rightClickHere {
+		if len(c.openState) == 0 || !c.openState["cm:"+c.ResolveID("ctx", "sel_cm:"+id)] {
+			return
+		}
+	}
+	if rightClickHere && !c.IsInputBlocked() {
 		c.FocusID = id
 	}
 	runes := []rune(text)

@@ -1077,6 +1077,7 @@ func (c *Canvas) DrawArc(cx, cy, radius, startAngleRad, endAngleRad, thickness f
 func (c *Canvas) DrawBGRA(dst Rect, src []byte, srcW, srcH int, mode ImageScaleMode) // BGRA-буфер с альфой и кешем масштабирования
 func (c *Canvas) DrawBGRAFast(dst Rect, src []byte, srcW, srcH int, mode ImageScaleMode) // непрозрачный BGRA-видеопоток без альфы, кеша и аллокаций (mode задаёт целевой прямоугольник: 1:1 -> построчный copy, иначе nearest-neighbor)
 func (c *Canvas) DrawBoxShadow(r Rect, sh BoxShadow)
+func (c *Canvas) DrawBoxShadowOuter(r Rect, sh BoxShadow)
 func (c *Canvas) DrawImage(dst Rect, img image.Image, mode ImageScaleMode)
 func (c *Canvas) DrawLine(x1, y1, x2, y2, thickness float32, col Color)
 func (c *Canvas) DrawPolyline(pts []PointF, thickness float32, col Color, closed bool)

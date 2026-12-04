@@ -554,7 +554,6 @@ func (c *Context) ListView(id string, count int, itemHeightDp Dp, selected *int,
 
 	if hovered && c.WheelY != 0 {
 		si.y -= int(c.WheelY * float32(itemH) * 2)
-		c.RequestRedraw()
 	}
 
 	changed := false

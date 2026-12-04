@@ -50,7 +50,7 @@ type ContextMenuItem struct {
 var searchQueryStore = make(map[string]string)
 
 func (c *Context) drawDropShadow(r render.Rect, radDp float32, blurDp int, alpha uint8) {
-	c.Canvas.DrawBoxShadow(r, render.BoxShadow{
+	c.Canvas.DrawBoxShadowOuter(r, render.BoxShadow{
 		OffsetY: c.ScaleF(4),
 		Blur:    c.ScaleF(float32(blurDp)),
 		Color:   render.RGBA(0, 0, 0, alpha),
@@ -150,11 +150,9 @@ func (c *Context) ScrollView(id string, fn func(), opts ...Option) {
 	hovered := !c.IsInputBlocked() && r.Contains(c.MouseX, c.MouseY)
 	if hovered && c.WheelY != 0 && maxSc > 0 {
 		si.y -= int(c.WheelY * float32(c.Scale(36).Int()))
-		c.RequestRedraw()
 	}
 	if hovered && c.WheelX != 0 && maxScX > 0 {
 		si.x += int(c.WheelX * float32(c.Scale(36).Int()))
-		c.RequestRedraw()
 	}
 
 	// Обработка перетаскивания вертикального и горизонтального скроллбаров

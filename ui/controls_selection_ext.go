@@ -124,7 +124,6 @@ func (c *Context) ListViewEx(
 		if si.y > maxScroll {
 			si.y = maxScroll
 		}
-		c.RequestRedraw()
 	}
 	if si.y > maxScroll {
 		si.y = maxScroll
@@ -386,7 +385,6 @@ func (c *Context) TreeViewEx(
 		if si.y > maxScroll {
 			si.y = maxScroll
 		}
-		c.RequestRedraw()
 	}
 
 	changed := false
@@ -741,7 +739,6 @@ func (c *Context) TableEx(
 			if si.y > maxScrollY {
 				si.y = maxScrollY
 			}
-			c.RequestRedraw()
 		}
 		if c.WheelX != 0 {
 			si.x += int(c.WheelX * float32(c.Scale(30).Int()))
@@ -751,8 +748,13 @@ func (c *Context) TableEx(
 			if si.x > maxScrollX {
 				si.x = maxScrollX
 			}
-			c.RequestRedraw()
 		}
+	}
+	if needVScroll {
+		c.updateVerticalScrollbarDrag(id+":vscroll", render.Rect{X: viewRect.X + contentW, Y: viewRect.Y + hdrH, W: sbSize, H: bodyH}, si, rowCount*rowH, bodyH)
+	}
+	if needHScroll {
+		c.updateHorizontalScrollbarDrag(id+":hscroll", render.Rect{X: viewRect.X, Y: viewRect.Y + hdrH + bodyH, W: contentW, H: sbSize}, si, totalColsW, contentW)
 	}
 
 	// Ctrl+A при фокусе

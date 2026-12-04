@@ -132,7 +132,11 @@ func (c *Context) LabelOpts(text string, opts ...Option) {
 		}
 		if maxW > 0 && w > maxW {
 			runes := []rune(drawText)
-			cut := len(runes)
+			ellW, _ := c.Font.MeasureTextWithOptions("...", pxSize, textOpts)
+			cut := 0
+			if maxW > ellW {
+				cut, _ = c.Font.FitRunesWidth(runes, maxW-ellW, pxSize, textOpts)
+			}
 			for cut > 0 {
 				cand := string(runes[:cut]) + "..."
 				cw, _ := c.Font.MeasureTextWithOptions(cand, pxSize, textOpts)
@@ -145,7 +149,7 @@ func (c *Context) LabelOpts(text string, opts ...Option) {
 			}
 			if cut == 0 {
 				drawText = "..."
-				w, _ = c.Font.MeasureTextWithOptions(drawText, pxSize, textOpts)
+				w = ellW
 			}
 		}
 	}

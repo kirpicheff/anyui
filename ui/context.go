@@ -272,6 +272,8 @@ type Context struct {
 	overlayUnderlayH    int
 	overlayFocusableIDs map[string]struct{}
 	overlayHitStartIdx  int
+	prevGhostRect       render.Rect
+	reorderInOverlay    bool
 	keyInputOnlyFrame   bool
 	hasNonKeyInput      bool
 	mouseInputOnlyFrame bool
@@ -1009,13 +1011,8 @@ func (c *Context) Render(drawFn func(ctx *Context)) {
 	c.inRender = true
 	defer func() { c.inRender = false }()
 	defer platform.PerfSince("ui.render_total", platform.PerfNow())
-	profStart := c.profilerBeginFrame()
-	profRecorded := false
-	defer func() {
-		if !profRecorded {
-			c.profilerEndFrame(profStart)
-		}
-	}()
+	c.profilerBeginFrame()
+	defer c.profilerFinishFrame()
 
 	// Быстрый путь для фонового потокового кадра (EventWakeUp + Streaming):
 	// пропускаем полную очистку Canvas и перестроение дерева виджетов,
@@ -1091,10 +1088,7 @@ func (c *Context) Render(drawFn func(ctx *Context)) {
 		}
 	}
 
-	if !profStart.IsZero() {
-		c.profilerEndFrame(profStart)
-		profRecorded = true
-	}
+	c.profilerFinishFrame()
 	if c.profilerOverlayActive() {
 		c.drawProfilerOverlay()
 	}
@@ -1514,6 +1508,15 @@ func (c *Context) saveOverlayUnderlay() {
 			off := ((ovRect.Y+y)*w + ovRect.X) * 4
 			copy(c.overlayUnderlay[off:off+rowBytes], c.Canvas.Pixels[off:off+rowBytes])
 		}
+		if c.profilerOverlayActive() {
+			if hudRect := c.profilerOverlayRect(); !hudRect.Empty() {
+				hudRowBytes := hudRect.W * 4
+				for y := 0; y < hudRect.H; y++ {
+					off := ((hudRect.Y+y)*w + hudRect.X) * 4
+					copy(c.overlayUnderlay[off:off+hudRowBytes], c.Canvas.Pixels[off:off+hudRowBytes])
+				}
+			}
+		}
 	}
 	platform.PerfSince("ui.save_underlay", saveStart)
 	c.overlayUnderlayW = w
@@ -1603,7 +1606,7 @@ func (c *Context) updateOverlayUnderlayRect(r render.Rect) {
 }
 
 func (c *Context) canSkipFullFrameForOverlayInput() bool {
-	if !c.keyInputOnlyFrame || c.wakeOnlyFrame || c.paintRequested || c.debugDirtyRect || c.profilerOverlayActive() || c.needsRedraw || c.layers.staticDirty {
+	if !c.keyInputOnlyFrame || c.wakeOnlyFrame || c.paintRequested || c.debugDirtyRect || c.needsRedraw || c.layers.staticDirty {
 		return false
 	}
 	if c.Theme != c.lastTheme || c.DpiScale != c.lastScale {
@@ -1781,6 +1784,14 @@ func (c *Context) renderOverlayInputOnly() bool {
 		c.drawToasts()
 		sendRect = sendRect.Union(toastRect)
 	}
+	c.profilerFinishFrame()
+	if c.profilerOverlayActive() {
+		if hudRect := c.profilerOverlayRect(); !hudRect.Empty() {
+			c.restoreOverlayUnderlayRect(hudRect)
+			c.drawProfilerOverlay()
+			sendRect = sendRect.Union(hudRect)
+		}
+	}
 
 	c.rawMouseEvents = c.rawMouseEvents[:0]
 	c.isInputFrame = false
@@ -1825,7 +1836,7 @@ func (c *Context) renderOverlayInputOnly() bool {
 }
 
 func (c *Context) canSkipFullFrameForOverlayMouse() bool {
-	if !c.mouseInputOnlyFrame || c.wakeOnlyFrame || c.paintRequested || c.debugDirtyRect || c.profilerOverlayActive() || c.needsRedraw || c.layers.staticDirty {
+	if !c.mouseInputOnlyFrame || c.wakeOnlyFrame || c.paintRequested || c.debugDirtyRect || c.needsRedraw || c.layers.staticDirty {
 		return false
 	}
 	if c.Theme != c.lastTheme || c.DpiScale != c.lastScale {
@@ -1837,11 +1848,17 @@ func (c *Context) canSkipFullFrameForOverlayMouse() bool {
 	if len(c.Overlays.items) == 0 {
 		return false
 	}
-	if c.MouseDown || c.RightMouseDown || c.MiddleMouseDown ||
+	if c.RightMouseDown || c.MiddleMouseDown ||
 		c.MousePressed || c.MouseReleased ||
 		c.RightMousePressed || c.RightMouseReleased ||
 		c.MiddleMousePressed || c.MiddleMouseReleased ||
-		c.ActiveID != "" || c.tabDragging || c.reorderActive || c.reorderWidgetID != "" {
+		c.tabDragging {
+		return false
+	}
+	if c.ActiveID != "" && c.isMainWindowHitID(c.ActiveID) {
+		return false
+	}
+	if c.reorderWidgetID != "" && !c.reorderInOverlay {
 		return false
 	}
 	w, h := c.Canvas.Width, c.Canvas.Height
@@ -1918,6 +1935,13 @@ func (c *Context) renderOverlayMouseOnly() bool {
 	c.nextHitRegions = c.nextHitRegions[:savedHitLen]
 	c.needsRedraw = false
 	c.restoreOverlayUnderlayRect(overlayRect)
+	if !c.prevGhostRect.Empty() {
+		if c.prevGhostRect.X < overlayRect.X || c.prevGhostRect.Y < overlayRect.Y ||
+			c.prevGhostRect.X+c.prevGhostRect.W > overlayRect.X+overlayRect.W ||
+			c.prevGhostRect.Y+c.prevGhostRect.H > overlayRect.Y+overlayRect.H {
+			return rollback()
+		}
+	}
 
 	ovIdx := 0
 	ok := c.Overlays.RedrawAll(func(layoutSeq, idSeqTop int) {
@@ -1975,11 +1999,31 @@ func (c *Context) renderOverlayMouseOnly() bool {
 	restoreCtxBase()
 
 	sendRect := overlayRect
+	ghostRect := c.drawDragGhostBadge()
+	if !ghostRect.Empty() {
+		if ghostRect.X < overlayRect.X || ghostRect.Y < overlayRect.Y ||
+			ghostRect.X+ghostRect.W > overlayRect.X+overlayRect.W ||
+			ghostRect.Y+ghostRect.H > overlayRect.Y+overlayRect.H {
+			// Ghost-плашка вышла за границы сохранённой подложки оверлея — откатываемся на полный кадр.
+			c.prevGhostRect = ghostRect
+			return rollback()
+		}
+		sendRect = sendRect.Union(ghostRect)
+	}
+	c.prevGhostRect = ghostRect
 	if len(c.toasts) > 0 {
 		toastRect := c.toastsBoundingRect()
 		c.saveToastUnderlay(toastRect)
 		c.drawToasts()
 		sendRect = sendRect.Union(toastRect)
+	}
+	c.profilerFinishFrame()
+	if c.profilerOverlayActive() {
+		if hudRect := c.profilerOverlayRect(); !hudRect.Empty() {
+			c.restoreOverlayUnderlayRect(hudRect)
+			c.drawProfilerOverlay()
+			sendRect = sendRect.Union(hudRect)
+		}
 	}
 
 	c.lastHotID = c.HotID
@@ -2306,7 +2350,8 @@ func (c *Context) endFrame() {
 		return c.layoutSeq, idSeqTop
 	}, func(it *overlayItem, bounds render.Rect) {
 		mainCanvas := c.Canvas
-		if mainCanvas != nil && mainCanvas.Width > 0 && mainCanvas.Height > 0 {
+		needCache := len(c.nextStreamingCanvases) > 0 || len(c.streamingCanvases) > 0
+		if needCache && mainCanvas != nil && mainCanvas.Width > 0 && mainCanvas.Height > 0 {
 			allocStart := platform.PerfNow()
 			cache := c.Overlays.AllocCache(mainCanvas.Width, mainCanvas.Height)
 			platform.PerfSince("ui.overlay_composite", allocStart)
@@ -2347,7 +2392,7 @@ func (c *Context) endFrame() {
 		it.draw()
 		platform.PerfSince("ui.overlay_draw", ovDrawStart)
 	})
-	c.drawDragGhostBadge()
+	c.prevGhostRect = c.drawDragGhostBadge()
 	if len(c.toasts) > 0 {
 		c.saveToastUnderlay(c.toastsBoundingRect())
 	} else {
@@ -2502,9 +2547,26 @@ func (c *Context) ResolveID(kind, id string) string {
 	return id
 }
 
+func (c *Context) isMainWindowHitID(id string) bool {
+	if id == "" || c.overlayHitStartIdx <= 0 {
+		return false
+	}
+	limit := c.overlayHitStartIdx
+	if limit > len(c.hitRegions) {
+		limit = len(c.hitRegions)
+	}
+	for i := 0; i < limit; i++ {
+		if c.hitRegions[i].id == id {
+			return true
+		}
+	}
+	return false
+}
+
 // ArmReorder инициирует отслеживание возможного перетаскивания (Reorder) элемента при нажатии кнопки мыши.
 func (c *Context) ArmReorder(widgetID string, fromIdx int, fromKey string) {
 	c.reorderWidgetID = widgetID
+	c.reorderInOverlay = c.Overlays.inOverlay
 	c.reorderSourceIdx = fromIdx
 	c.reorderSourceKey = fromKey
 	c.reorderStartX = c.MouseX
@@ -2605,16 +2667,16 @@ func (c *Context) acceptsExternalDrop(targetID string, acceptTypes []string) (*D
 	return nil, false
 }
 
-func (c *Context) drawDragGhostBadge() {
+func (c *Context) drawDragGhostBadge() render.Rect {
 	if !c.reorderActive || c.reorderPayload == nil || c.Font == nil {
-		return
+		return render.Rect{}
 	}
 	label := c.reorderPayload.Label
 	if label == "" {
 		label = c.reorderPayload.Type
 	}
 	if label == "" {
-		return
+		return render.Rect{}
 	}
 	pxSize := c.Scale(12).Int()
 	tw, th := c.Font.MeasureText(label, pxSize)
@@ -2633,6 +2695,7 @@ func (c *Context) drawDragGhostBadge() {
 	r := render.Rect{X: bx, Y: by, W: bw, H: bh}
 	c.Canvas.DrawRoundedBox(r, c.ScaleF(6), c.Theme.Surface.WithAlpha(230), 1.0, c.Theme.Accent)
 	c.Font.DrawText(c.Canvas, r.X+padX, r.Y+padY, label, pxSize, c.Theme.TextPrimary)
+	return r
 }
 
 // DrawDropLine отрисовывает горизонтальную линию-индикатор места вставки Accent толщиной 2 Dp, центрированную по yPx.

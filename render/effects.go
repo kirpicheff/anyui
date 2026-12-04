@@ -423,6 +423,28 @@ func (c *Canvas) FillRadialGradient(r Rect, cr CornerRadii, grad RadialGradient)
 
 // DrawBoxShadow рисует мягкую SDF-тень вокруг прямоугольника r.
 func (c *Canvas) DrawBoxShadow(r Rect, sh BoxShadow) {
+	c.drawBoxShadowInternal(r, sh, false)
+}
+
+// DrawBoxShadowOuter рисует мягкую SDF-тень вокруг непрозрачного прямоугольника r,
+// пропуская внутреннюю область r, которая будет полностью перекрыта непрозрачным фоном.
+func (c *Canvas) DrawBoxShadowOuter(r Rect, sh BoxShadow) {
+	c.drawBoxShadowInternal(r, sh, true)
+}
+
+func shadowSmoothAlpha(dist, halfBlur float32) uint8 {
+	if dist >= halfBlur {
+		return 0
+	}
+	if dist <= -halfBlur {
+		return 255
+	}
+	u := clamp01((halfBlur - dist) / (2 * halfBlur))
+	alpha := u * u * (3 - 2*u)
+	return uint8(alpha*255 + 0.5)
+}
+
+func (c *Canvas) drawBoxShadowInternal(r Rect, sh BoxShadow, skipInner bool) {
 	if r.Empty() || sh.Color.A == 0 {
 		return
 	}
@@ -471,25 +493,251 @@ func (c *Canvas) DrawBoxShadow(r Rect, sh BoxShadow) {
 		halfBlur = 0.5
 	}
 
-	for y := area.Y; y < area.Y+area.H; y++ {
+	// Границы прямых участков (вне 4 угловых областей скругления), где SDF одномерна (без Sqrt).
+	maxRadL := cr.TL
+	if cr.BL > maxRadL {
+		maxRadL = cr.BL
+	}
+	maxRadR := cr.TR
+	if cr.BR > maxRadR {
+		maxRadR = cr.BR
+	}
+	maxRadT := cr.TL
+	if cr.TR > maxRadT {
+		maxRadT = cr.TR
+	}
+	maxRadB := cr.BL
+	if cr.BR > maxRadB {
+		maxRadB = cr.BR
+	}
+
+	// Безопасные границы прямых участков: внутри [sx0..sx1) по X и [sy0..sy1) по Y
+	// углы не влияют на SDF и гарантированно distX <= -halfBlur / distY <= -halfBlur.
+	edgeL := maxRadL
+	if halfBlur > edgeL {
+		edgeL = halfBlur
+	}
+	edgeR := maxRadR
+	if halfBlur > edgeR {
+		edgeR = halfBlur
+	}
+	edgeT := maxRadT
+	if halfBlur > edgeT {
+		edgeT = halfBlur
+	}
+	edgeB := maxRadB
+	if halfBlur > edgeB {
+		edgeB = halfBlur
+	}
+	sx0 := int(math.Ceil(float64(cx - hx + edgeL)))
+	sx1 := int(math.Floor(float64(cx + hx - edgeR)))
+	sy0 := int(math.Ceil(float64(cy - hy + edgeT)))
+	sy1 := int(math.Floor(float64(cy + hy - edgeB)))
+
+	// Дополнительно для skipInner вычисляем безопасную дырку строго внутри непрозрачного r.
+	var hole Rect
+	if skipInner {
+		rRadL := sh.Radii.TL
+		if sh.Radii.BL > rRadL {
+			rRadL = sh.Radii.BL
+		}
+		rRadR := sh.Radii.TR
+		if sh.Radii.BR > rRadR {
+			rRadR = sh.Radii.BR
+		}
+		rRadT := sh.Radii.TL
+		if sh.Radii.TR > rRadT {
+			rRadT = sh.Radii.TR
+		}
+		rRadB := sh.Radii.BL
+		if sh.Radii.BR > rRadB {
+			rRadB = sh.Radii.BR
+		}
+		hx0 := r.X + int(math.Ceil(float64(rRadL)))
+		hx1 := r.X + r.W - int(math.Ceil(float64(rRadR)))
+		hy0 := r.Y + int(math.Ceil(float64(rRadT)))
+		hy1 := r.Y + r.H - int(math.Ceil(float64(rRadB)))
+		if hx1 > hx0 && hy1 > hy0 {
+			hole = Rect{X: hx0, Y: hy0, W: hx1 - hx0, H: hy1 - hy0}
+		}
+	}
+
+	areaEndX := area.X + area.W
+	areaEndY := area.Y + area.H
+	hasStraightX := sx1 > sx0
+	hasStraightY := sy1 > sy0
+
+	// Внутренний сплошной прямоугольник (dist <= -halfBlur), где alpha == 255.
+	solidX0 := int(math.Ceil(float64(cx - hx + halfBlur)))
+	solidX1 := int(math.Floor(float64(cx + hx - halfBlur)))
+	solidY0 := int(math.Ceil(float64(cy - hy + halfBlur)))
+	solidY1 := int(math.Floor(float64(cy + hy - halfBlur)))
+	if solidX0 < sx0 {
+		solidX0 = sx0
+	}
+	if solidX1 > sx1 {
+		solidX1 = sx1
+	}
+	if solidY0 < sy0 {
+		solidY0 = sy0
+	}
+	if solidY1 > sy1 {
+		solidY1 = sy1
+	}
+
+	for y := area.Y; y < areaEndY; y++ {
 		py := float32(y) + 0.5
-		for x := area.X; x < area.X+area.W; x++ {
-			px := float32(x) + 0.5
-			dist := roundedBoxSDF(px, py, cx, cy, hx, hy, cr)
-			if dist >= halfBlur {
+		dy := py - cy
+		if dy < 0 {
+			dy = -dy
+		}
+		distY := dy - hy
+		if distY >= halfBlur {
+			continue
+		}
+
+		inMidY := hasStraightY && y >= sy0 && y < sy1
+		inHoleY := skipInner && !hole.Empty() && y >= hole.Y && y < hole.Y+hole.H
+
+		// 1. Средняя вертикальная зона (вне верхних и нижних углов): SDF зависит только от X.
+		if inMidY {
+			// Левая кромка: от area.X до min(areaEndX, solidX0)
+			leftEnd := areaEndX
+			if solidX0 < leftEnd {
+				leftEnd = solidX0
+			}
+			for x := area.X; x < leftEnd; x++ {
+				if inHoleY && x >= hole.X && x < hole.X+hole.W {
+					x = hole.X + hole.W - 1
+					continue
+				}
+				dx := (float32(x) + 0.5) - cx
+				if dx < 0 {
+					dx = -dx
+				}
+				if a := shadowSmoothAlpha(dx-hx, halfBlur); a > 0 {
+					c.blendPixelUnchecked(x, y, sh.Color, a)
+				}
+			}
+			// Центральная сплошная часть: [solidX0..solidX1)
+			midStart := area.X
+			if solidX0 > midStart {
+				midStart = solidX0
+			}
+			midEnd := areaEndX
+			if solidX1 < midEnd {
+				midEnd = solidX1
+			}
+			if midStart < midEnd {
+				if inHoleY {
+					// Рисуем только узкие куски за пределами hole
+					hEnd := hole.X + hole.W
+					for x := midStart; x < midEnd; x++ {
+						if x >= hole.X && x < hEnd {
+							x = hEnd - 1
+							continue
+						}
+						c.blendPixelUnchecked(x, y, sh.Color, 255)
+					}
+				} else if y >= solidY0 && y < solidY1 {
+					for x := midStart; x < midEnd; x++ {
+						c.blendPixelUnchecked(x, y, sh.Color, 255)
+					}
+				} else if a := shadowSmoothAlpha(distY, halfBlur); a > 0 {
+					for x := midStart; x < midEnd; x++ {
+						c.blendPixelUnchecked(x, y, sh.Color, a)
+					}
+				}
+			}
+			// Правая кромка: от max(area.X, solidX1) до areaEndX
+			rightStart := area.X
+			if solidX1 > rightStart {
+				rightStart = solidX1
+			}
+			if rightStart < leftEnd {
+				rightStart = leftEnd
+			}
+			for x := rightStart; x < areaEndX; x++ {
+				if inHoleY && x >= hole.X && x < hole.X+hole.W {
+					x = hole.X + hole.W - 1
+					continue
+				}
+				dx := (float32(x) + 0.5) - cx
+				if dx < 0 {
+					dx = -dx
+				}
+				if a := shadowSmoothAlpha(dx-hx, halfBlur); a > 0 {
+					c.blendPixelUnchecked(x, y, sh.Color, a)
+				}
+			}
+			continue
+		}
+
+		// 2. Верхняя и нижняя полосы: 2 угловых участка (с SDF) + прямой центральный участок (без SDF).
+		// Левый угол: [area.X .. min(areaEndX, sx0))
+		leftCornerEnd := areaEndX
+		if hasStraightX && sx0 < leftCornerEnd {
+			leftCornerEnd = sx0
+		}
+		for x := area.X; x < leftCornerEnd; x++ {
+			if inHoleY && x >= hole.X && x < hole.X+hole.W {
+				x = hole.X + hole.W - 1
 				continue
 			}
-
-			var alpha float32
-			if dist <= -halfBlur {
-				alpha = 1
-			} else {
-				// Плавное затухание тени (smoothstep)
-				u := clamp01((halfBlur - dist) / (2 * halfBlur))
-				alpha = u * u * (3 - 2*u)
+			dist := roundedBoxSDF(float32(x)+0.5, py, cx, cy, hx, hy, cr)
+			if a := shadowSmoothAlpha(dist, halfBlur); a > 0 {
+				c.blendPixelUnchecked(x, y, sh.Color, a)
 			}
-			if alpha > 0 {
-				c.blendPixelUnchecked(x, y, sh.Color, uint8(alpha*255+0.5))
+		}
+
+		// Прямой центральный участок сверху/снизу: [max(area.X, sx0) .. min(areaEndX, sx1))
+		if hasStraightX {
+			cStart := area.X
+			if sx0 > cStart {
+				cStart = sx0
+			}
+			cEnd := areaEndX
+			if sx1 < cEnd {
+				cEnd = sx1
+			}
+			if cStart < cEnd {
+				if a := shadowSmoothAlpha(distY, halfBlur); a > 0 {
+					if inHoleY {
+						hEnd := hole.X + hole.W
+						for x := cStart; x < cEnd; x++ {
+							if x >= hole.X && x < hEnd {
+								x = hEnd - 1
+								continue
+							}
+							c.blendPixelUnchecked(x, y, sh.Color, a)
+						}
+					} else {
+						for x := cStart; x < cEnd; x++ {
+							c.blendPixelUnchecked(x, y, sh.Color, a)
+						}
+					}
+				}
+			}
+		}
+
+		// Правый угол: [max(area.X, sx1) .. areaEndX)
+		if hasStraightX {
+			rightCornerStart := area.X
+			if sx1 > rightCornerStart {
+				rightCornerStart = sx1
+			}
+			if rightCornerStart < leftCornerEnd {
+				rightCornerStart = leftCornerEnd
+			}
+			for x := rightCornerStart; x < areaEndX; x++ {
+				if inHoleY && x >= hole.X && x < hole.X+hole.W {
+					x = hole.X + hole.W - 1
+					continue
+				}
+				dist := roundedBoxSDF(float32(x)+0.5, py, cx, cy, hx, hy, cr)
+				if a := shadowSmoothAlpha(dist, halfBlur); a > 0 {
+					c.blendPixelUnchecked(x, y, sh.Color, a)
+				}
 			}
 		}
 	}

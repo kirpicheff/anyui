@@ -47,6 +47,7 @@ type profilerState struct {
 	maxFrame    time.Duration
 	fps         float64
 	framesTotal uint64
+	frameStart  time.Time
 
 	lastMemSample    time.Time
 	lastMallocs      uint64
@@ -134,11 +135,21 @@ func (c *Context) profilerHandleKeyDown(code uint32, mods platform.Modifiers) bo
 	return true
 }
 
-func (c *Context) profilerBeginFrame() time.Time {
+func (c *Context) profilerBeginFrame() {
 	if !c.profiler.overlay && !c.profiler.configured {
-		return time.Time{}
+		c.profiler.frameStart = time.Time{}
+		return
 	}
-	return time.Now()
+	c.profiler.frameStart = time.Now()
+}
+
+func (c *Context) profilerFinishFrame() {
+	start := c.profiler.frameStart
+	if start.IsZero() {
+		return
+	}
+	c.profiler.frameStart = time.Time{}
+	c.profilerEndFrame(start)
 }
 
 func (c *Context) profilerEndFrame(start time.Time) {
@@ -226,13 +237,13 @@ func (c *Context) sampleProfilerMem(now time.Time, force bool) {
 	p.lastMemSample = now
 }
 
-func (c *Context) drawProfilerOverlay() {
+func (c *Context) profilerOverlayRect() render.Rect {
 	if !c.profiler.overlay || c.Canvas == nil || c.Font == nil {
-		return
+		return render.Rect{}
 	}
 	cw, ch := c.Canvas.Width, c.Canvas.Height
 	if cw <= 0 || ch <= 0 {
-		return
+		return render.Rect{}
 	}
 
 	p := &c.profiler
@@ -246,7 +257,7 @@ func (c *Context) drawProfilerOverlay() {
 		boxW = cw - c.Scale(16).Int()
 	}
 	if boxW < c.Scale(160).Int() {
-		return
+		return render.Rect{}
 	}
 
 	pad := c.Scale(profilerOverlayPaddingDp).Int()
@@ -264,7 +275,7 @@ func (c *Context) drawProfilerOverlay() {
 		boxH = ch - pad*2
 	}
 	if boxH <= innerPad*2 {
-		return
+		return render.Rect{}
 	}
 
 	box := render.Rect{
@@ -276,6 +287,25 @@ func (c *Context) drawProfilerOverlay() {
 	if box.X < pad {
 		box.X = pad
 	}
+	return box.Intersect(render.Rect{X: 0, Y: 0, W: cw, H: ch})
+}
+
+func (c *Context) drawProfilerOverlay() {
+	box := c.profilerOverlayRect()
+	if box.Empty() {
+		return
+	}
+	cw, ch := c.Canvas.Width, c.Canvas.Height
+	p := &c.profiler
+	pprofAddr := ""
+	if p.pprofAddrFn != nil {
+		pprofAddr = p.pprofAddrFn()
+	}
+
+	innerPad := c.Scale(8).Int()
+	lineH := c.Scale(15).Int()
+	graphH := c.Scale(28).Int()
+	gap := c.Scale(4).Int()
 
 	bgCol := render.RGBA(12, 16, 26, 224)
 	borderCol := c.Theme.Accent.WithAlpha(165)

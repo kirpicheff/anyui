@@ -41,6 +41,15 @@ canvas.DrawBoxShadow(cardRect, anyui.BoxShadow{
 	Radii:   anyui.UniformRadii(12),
 })
 
+// Для непрозрачных карточек и оверлеев используйте DrawBoxShadowOuter —
+// он пропускает внутреннюю область прямоугольника и работает существенно быстрее.
+canvas.DrawBoxShadowOuter(cardRect, anyui.BoxShadow{
+	OffsetY: 6,
+	Blur:    18,
+	Color:   anyui.RGBA(0, 0, 0, 90),
+	Radii:   anyui.UniformRadii(12),
+})
+
 // Размытие фона под полупрозрачной панелью
 canvas.BackdropBlur(panelRect, 8, anyui.UniformRadii(12))
 ```

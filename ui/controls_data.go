@@ -298,11 +298,9 @@ func (c *Context) Table(
 	if !blocked && bodyRect.Contains(c.MouseX, c.MouseY) {
 		if c.WheelY != 0 {
 			si.y -= int(c.WheelY * float32(rowH*2))
-			c.RequestRedraw()
 		}
 		if c.WheelX != 0 && totalW > contentW {
 			si.x += int(c.WheelX * float32(c.Scale(36).Int()))
-			c.RequestRedraw()
 		}
 	}
 
@@ -343,6 +341,23 @@ func (c *Context) Table(
 				}
 			}
 		})
+	}
+
+	if hasSB {
+		c.updateVerticalScrollbarDrag("tbl_sb:"+id, render.Rect{
+			X: bodyRect.X + contentW + c.Scale(1).Int(),
+			Y: bodyRect.Y + c.Scale(2).Int(),
+			W: sbW - c.Scale(2).Int(),
+			H: viewH - c.Scale(4).Int(),
+		}, si, totalH, viewH)
+	}
+	if hasHSB {
+		c.updateHorizontalScrollbarDrag("tbl_hsb:"+id, render.Rect{
+			X: bodyRect.X + c.Scale(2).Int(),
+			Y: bodyRect.Y + viewH + c.Scale(1).Int(),
+			W: contentW - c.Scale(4).Int(),
+			H: sbH - c.Scale(2).Int(),
+		}, si, totalW, contentW)
 	}
 
 	maxSc := totalH - viewH
@@ -609,7 +624,6 @@ func (c *Context) TreeView(id string, roots []*TreeNode, selectedID *string, opt
 	blocked := c.IsInputBlocked() || st.Disabled
 	if !blocked && inner.Contains(c.MouseX, c.MouseY) && c.WheelY != 0 {
 		si.y -= int(c.WheelY * float32(itemH*2))
-		c.RequestRedraw()
 	}
 
 	changed := false
@@ -831,10 +845,47 @@ func (c *Context) TreeView(id string, roots []*TreeNode, selectedID *string, opt
 	return changed
 }
 
+// updateVerticalScrollbarDrag обрабатывает нажатие и перетаскивание ползунка вертикального скроллбара.
+// Возвращает true, если смещение si.y изменилось.
+func (c *Context) updateVerticalScrollbarDrag(sbID string, track render.Rect, si *scrollInfo, totalH, viewH int) bool {
+	if totalH <= viewH || track.H <= 0 {
+		return false
+	}
+	thumbH := (track.H * viewH) / totalH
+	if thumbH < c.Scale(24).Int() {
+		thumbH = c.Scale(24).Int()
+	}
+	maxSc := totalH - viewH
+	thumbRange := track.H - thumbH
+
+	hover := !c.IsInputBlocked() && track.Contains(c.MouseX, c.MouseY)
+	if hover && c.MousePressed {
+		c.ActiveID = sbID
+	}
+	if c.ActiveID == sbID && c.MouseDown && thumbRange > 0 {
+		relY := c.MouseY - track.Y - thumbH/2
+		if relY < 0 {
+			relY = 0
+		}
+		if relY > thumbRange {
+			relY = thumbRange
+		}
+		newY := (relY * maxSc) / thumbRange
+		if newY != si.y {
+			si.y = newY
+			return true
+		}
+	}
+	return false
+}
+
 // drawVerticalScrollbar рисует и обрабатывает перетаскиваемый вертикальный скроллбар.
 func (c *Context) drawVerticalScrollbar(sbID string, track render.Rect, si *scrollInfo, totalH, viewH int) {
 	if totalH <= viewH || track.H <= 0 {
 		return
+	}
+	if c.updateVerticalScrollbarDrag(sbID, track, si, totalH, viewH) {
+		c.RequestRedraw()
 	}
 	c.Canvas.FillRoundedRect(track, float32(track.W)/2, c.Theme.Surface)
 	thumbH := (track.H * viewH) / totalH
@@ -850,21 +901,6 @@ func (c *Context) drawVerticalScrollbar(sbID string, track render.Rect, si *scro
 	thumbR := render.Rect{X: track.X, Y: thumbY, W: track.W, H: thumbH}
 
 	hover := !c.IsInputBlocked() && track.Contains(c.MouseX, c.MouseY)
-	if hover && c.MousePressed {
-		c.ActiveID = sbID
-	}
-	if c.ActiveID == sbID && c.MouseDown && thumbRange > 0 {
-		relY := c.MouseY - track.Y - thumbH/2
-		if relY < 0 {
-			relY = 0
-		}
-		if relY > thumbRange {
-			relY = thumbRange
-		}
-		si.y = (relY * maxSc) / thumbRange
-		c.RequestRedraw()
-	}
-
 	thumbCol := c.Theme.Border
 	if hover || c.ActiveID == sbID {
 		thumbCol = c.Theme.TextMuted
@@ -872,10 +908,50 @@ func (c *Context) drawVerticalScrollbar(sbID string, track render.Rect, si *scro
 	c.Canvas.FillRoundedRect(thumbR, float32(track.W)/2, thumbCol)
 }
 
+// updateHorizontalScrollbarDrag обрабатывает нажатие и перетаскивание ползунка горизонтального скроллбара.
+// Возвращает true, если смещение si.x изменилось.
+func (c *Context) updateHorizontalScrollbarDrag(sbID string, track render.Rect, si *scrollInfo, totalW, viewW int) bool {
+	if totalW <= viewW || track.W <= 0 {
+		return false
+	}
+	thumbW := (track.W * viewW) / totalW
+	if thumbW < c.Scale(24).Int() {
+		thumbW = c.Scale(24).Int()
+	}
+	if thumbW > track.W {
+		thumbW = track.W
+	}
+	maxSc := totalW - viewW
+	thumbRange := track.W - thumbW
+
+	hover := !c.IsInputBlocked() && track.Contains(c.MouseX, c.MouseY)
+	if hover && c.MousePressed {
+		c.ActiveID = sbID
+	}
+	if c.ActiveID == sbID && c.MouseDown && thumbRange > 0 {
+		relX := c.MouseX - track.X - thumbW/2
+		if relX < 0 {
+			relX = 0
+		}
+		if relX > thumbRange {
+			relX = thumbRange
+		}
+		newX := (relX * maxSc) / thumbRange
+		if newX != si.x {
+			si.x = newX
+			return true
+		}
+	}
+	return false
+}
+
 // drawHorizontalScrollbar рисует и обрабатывает перетаскиваемый горизонтальный скроллбар.
 func (c *Context) drawHorizontalScrollbar(sbID string, track render.Rect, si *scrollInfo, totalW, viewW int) {
 	if totalW <= viewW || track.W <= 0 {
 		return
+	}
+	if c.updateHorizontalScrollbarDrag(sbID, track, si, totalW, viewW) {
+		c.RequestRedraw()
 	}
 	c.Canvas.FillRoundedRect(track, float32(track.H)/2, c.Theme.Surface)
 	thumbW := (track.W * viewW) / totalW
@@ -894,21 +970,6 @@ func (c *Context) drawHorizontalScrollbar(sbID string, track render.Rect, si *sc
 	thumbR := render.Rect{X: thumbX, Y: track.Y, W: thumbW, H: track.H}
 
 	hover := !c.IsInputBlocked() && track.Contains(c.MouseX, c.MouseY)
-	if hover && c.MousePressed {
-		c.ActiveID = sbID
-	}
-	if c.ActiveID == sbID && c.MouseDown && thumbRange > 0 {
-		relX := c.MouseX - track.X - thumbW/2
-		if relX < 0 {
-			relX = 0
-		}
-		if relX > thumbRange {
-			relX = thumbRange
-		}
-		si.x = (relX * maxSc) / thumbRange
-		c.RequestRedraw()
-	}
-
 	thumbCol := c.Theme.Border
 	if hover || c.ActiveID == sbID {
 		thumbCol = c.Theme.TextMuted
